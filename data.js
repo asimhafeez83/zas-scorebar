@@ -1,5 +1,6 @@
 // ZAS Premier League 2026 - teams, squads, fixtures. Edited by Claude.
 window.ZAS = {
+  pinHash: "bf8afc839d696c5a6e70b96a2bc287403f7b3408a43473a8445b44d07370f65b",
   channel: "zasprm-k7q4x9",           // live link name (scorer -> overlay)
   tournament: "ZAS PREMIER LEAGUE 2026",
   teams: {

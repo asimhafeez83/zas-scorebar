@@ -39,20 +39,29 @@ input,select{font:inherit;width:100%;padding:12px;border-radius:10px;border:0;ba
 var D=window.ZAS,E=window.ZASEngine,KEY="zas_cur_match";
 var M=null; // {cfg, events}
 var live=new ZASLive(D.channel,null,function(up){d0.className="dot"+(up[0]?" on":"");d1.className="dot"+(up[1]?" on":"")});
-function save(){localStorage.setItem(KEY,JSON.stringify(M));localStorage.setItem("zas_match_"+M.cfg.id+"_"+M.cfg.started,JSON.stringify(M))}
+var DEV=localStorage.getItem("zas_dev")||Math.random().toString(36).slice(2,8);localStorage.setItem("zas_dev",DEV);
+var myTs=+localStorage.getItem("zas_my_ts")||0,locked=false,remote=null,lastState=null,view="gate";
+var sync=new ZASLive(D.channel,function(m){if(!m||!m.M||m.dev===DEV)return;if(!remote||m.ts>remote.ts)remote=m;
+  if(m.ts>myTs){locked=true;if(view==="main"||view==="locked")lockedView();else if(view==="home")home()}},null,"state");
+function pushState(){if(!M||locked)return;myTs=Date.now();localStorage.setItem("zas_my_ts",myTs);lastState={dev:DEV,ts:myTs,M:M};sync.send(lastState)}
+function rsum(){try{var rs=E.compute(remote.M.cfg,remote.M.events),ri=rs.inns[rs.cur];return remote.M.cfg.id+' · '+T(remote.M.cfg.a).name+' v '+T(remote.M.cfg.b).name+(rs.result?'<div class="big">'+h(rs.result)+'</div>':ri?'<div class="big">'+T(ri.bat).short+' '+ri.runs+'/'+ri.wkts+' ('+E.ov(ri.legal)+')</div>':'')}catch(e){return ""}}
+function lockedView(){view="locked";app.innerHTML='<div class="card"><h2>🔒 Another phone is scoring</h2><div class="muted">'+rsum()+'</div><div class="muted" style="margin-top:8px">Only one phone can score at a time. Take over to continue from the same ball. The other phone will stop.</div><div class="row" style="margin-top:12px"><button class="gold" onclick="takeover()">Take over scoring here</button></div></div><div class="row"><button onclick="home()">Home</button></div>'}
+function takeover(){if(!remote)return;if(!confirm("Take over scoring on this phone? The other phone will stop."))return;M=JSON.parse(JSON.stringify(remote.M));locked=false;save();main()}
+function save(){localStorage.setItem(KEY,JSON.stringify(M));pushState();localStorage.setItem("zas_match_"+M.cfg.id+"_"+M.cfg.started,JSON.stringify(M))}
 function load(){try{return JSON.parse(localStorage.getItem(KEY))}catch(e){return null}}
 function T(k){return D.teams[k]}
 function squad(k){return (D.squads[k]||[]).concat((M&&M.cfg.extra&&M.cfg.extra[k])||[])}
 function st(){return E.compute(M.cfg,M.events)}
-function push(){if(!M)return;var s=st();live.send(E.snapshot(s,D))}
-setInterval(push,10000);
+function push(){if(!M||locked)return;var s=st();live.send(E.snapshot(s,D))}
+setInterval(function(){push();if(lastState&&!locked)sync.send(lastState)},10000);
 function h(s){return s.replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
 function modal(html){mbody.innerHTML=html;modal_el.style.display="flex"}var modal_el=document.getElementById("modal");
 function hideM(){modal_el.style.display="none"}
 
-function home(){
+function home(){view="home";
   var cur=load(),html="";
-  if(cur&&cur.cfg){M=cur;var s=st();var i=s.inns[s.cur];
+  if(locked&&remote){html+='<div class="card"><h2>🔒 Live match on another phone</h2><div class="muted">'+rsum()+'</div><div class="row"><button class="gold" onclick="takeover()">Take over scoring here</button></div></div>';}
+  else if(cur&&cur.cfg){M=cur;var s=st();var i=s.inns[s.cur];
     html+='<div class="card"><h2>Continue match</h2><div class="muted">'+cur.cfg.id+' · '+T(cur.cfg.a).name+' v '+T(cur.cfg.b).name+'</div>'+(i?'<div class="big">'+T(i.bat).short+' '+i.runs+'/'+i.wkts+' ('+E.ov(i.legal)+')</div>':'')+'<div class="row"><button class="gold" onclick="main()">Continue</button></div></div>';}
   html+='<div class="card"><h2>New match</h2><div class="list">';
   D.fixtures.forEach(function(f){if(!f.a)return;html+='<button onclick="setup(\''+f.id+'\',\''+f.a+'\',\''+f.b+'\')"><span class="muted">'+f.id+' · '+f.date+' '+f.time+'</span><br>'+T(f.a).name+' v '+T(f.b).name+'</button>'});
@@ -62,6 +71,7 @@ function home(){
 function custom(){var o=Object.keys(D.teams).map(function(k){return '<option value="'+k+'">'+T(k).name+'</option>'}).join("");
   modal('<h2>Choose teams</h2><select id="ca">'+o+'</select><select id="cb">'+o+'</select><input id="cid" placeholder="Match name e.g. FINAL"><div class="row"><button onclick="hideM()">Cancel</button><button class="gold" onclick="hideM();setup(cid.value||\'MATCH\',ca.value,cb.value)">Next</button></div>');cb.selectedIndex=1}
 function setup(id,a,b){
+  if(locked&&!confirm("Another phone is scoring live. Starting a new match here will replace it on the overlay. Continue?"))return;
   if(M&&M.events&&M.events.length&&!confirm("Start a NEW match? The current one stays saved on this phone."))return;
   app.innerHTML='<div class="card"><h2>'+id+': '+T(a).name+' v '+T(b).name+'</h2>'+
   '<div class="muted">Overs per side</div><input id="ov" type="number" value="20">'+
@@ -74,13 +84,14 @@ function setup(id,a,b){
 function mark(){["a","b"].forEach(function(x){var e=document.getElementById("tw_"+x);e.classList.toggle("sel",e.textContent===(tw&&T(tw).name))});["bat","bowl"].forEach(function(x){document.getElementById("el_"+x).classList.toggle("sel",el===x)})}
 function start(id,a,b){if(!tw||!el){alert("Choose toss winner and bat/bowl");return}
   var bf=el==="bat"?tw:(tw===a?b:a);
-  M={cfg:{id:id,a:a,b:b,overs:+ov.value||20,players:+pl.value||11,batFirst:bf,teams:D.teams,started:Date.now(),extra:{},tossText:T(tw).name+" won the toss and chose to "+el},events:[]};
+  locked=false;M={cfg:{id:id,a:a,b:b,overs:+ov.value||20,players:+pl.value||11,batFirst:bf,teams:D.teams,started:Date.now(),extra:{},tossText:T(tw).name+" won the toss and chose to "+el},events:[]};
   save();main();
 }
-function ev(e){M.events.push(e);save();main()}
-function undo(){if(!M.events.length)return;M.events.pop();save();main()}
+function ev(e){if(locked){lockedView();return}M.events.push(e);save();main()}
+function undo(){if(locked){lockedView();return}if(!M.events.length)return;M.events.pop();save();main()}
 
 function main(){
+  if(locked){lockedView();return}view="main";
   var s=st(),i=s.inns[s.cur];push();
   if(!i){home();return}
   var bt=T(i.bat),bl=T(i.bowl);
@@ -146,5 +157,9 @@ function cardBtns(){return '<div class="row"><button class="gold" onclick="card(
 function card(){var t=E.scorecardText(st(),D);app.innerHTML='<div class="card"><h2>Scorecard</h2><pre style="white-space:pre-wrap;font-size:13px">'+h(t)+'</pre></div><div class="row"><button class="gold" onclick="share()">Share (WhatsApp)</button><button onclick="copy()">Copy</button><button onclick="main()">Back</button></div>'}
 function share(){var t=E.scorecardText(st(),D);if(navigator.share)navigator.share({text:t}).catch(function(){});else location.href="https://wa.me/?text="+encodeURIComponent(t)}
 function copy(){navigator.clipboard.writeText(E.scorecardText(st(),D)).then(function(){alert("Copied")})}
-home();
+function gate(){if(localStorage.getItem("zas_pin_ok")===D.pinHash){home();return}
+  app.innerHTML='<div class="card"><h2>Scorer PIN</h2><input id="pin" type="password" inputmode="numeric" maxlength="8"><div class="row" style="margin-top:8px"><button class="gold" onclick="tryPin()">Unlock</button></div><div class="muted">Ask the organiser for the PIN.</div></div>'}
+function sha(x){return crypto.subtle.digest("SHA-256",new TextEncoder().encode("zasprm:"+x)).then(function(b){return Array.prototype.map.call(new Uint8Array(b),function(v){return ("0"+v.toString(16)).slice(-2)}).join("")})}
+function tryPin(){sha(pin.value.trim()).then(function(x){if(x===D.pinHash){localStorage.setItem("zas_pin_ok",x);home()}else alert("Wrong PIN")})}
+gate();
 </script></body></html>
