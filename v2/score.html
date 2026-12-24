@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>ZAS Scorer</title>
+<script src="mqtt.min.js"></script>
+<script src="data.js"></script><script src="dls.js"></script><script src="engine.js"></script><script src="live.js"></script><script src="drs-net.js"></script><script src="drs-ctl.js"></script>
+<style>
+:root{--bg:#0d1016;--p:#1b1f29;--p2:#2c3240;--t:#fff;--g:#9aa0aa;--gold:#e8b83c}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--t);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:16px}
+header{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;background:#000}
+header b{letter-spacing:.5px}.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#c33;margin-left:6px}
+.dot.on{background:#2c2}
+main{padding:12px;max-width:560px;margin:0 auto}
+.card{background:var(--p);border-radius:14px;padding:12px;margin-bottom:12px}
+h2{margin:4px 0 10px;font-size:18px}
+button{font:inherit;color:var(--t);background:var(--p2);border:0;border-radius:12px;padding:14px 8px;font-weight:700}
+button:active{filter:brightness(1.4)}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.grid button{font-size:22px;padding:18px 0}
+.big{font-size:30px;font-weight:800}
+.muted{color:var(--g);font-size:14px}
+.sel{outline:3px solid var(--gold)}
+.list button{display:block;width:100%;text-align:left;margin-bottom:8px}
+.ball{display:inline-block;min-width:32px;padding:4px 6px;margin:2px;border-radius:16px;background:var(--p2);text-align:center;font-weight:700}
+.b4{background:#1f6fdd}.b6{background:#22b14c}.bW{background:#dc2634}
+.bat{display:flex;justify-content:space-between;padding:6px 0;font-size:18px}
+.wk{background:#8e1520}.ex{background:#3a3f6b}.gold{background:var(--gold);color:#000}
+.modal{position:fixed;inset:0;background:#000c;display:none;align-items:flex-end;z-index:9}
+.modal .card{width:100%;max-height:88vh;overflow:auto;margin:0;border-radius:18px 18px 0 0}
+input,select{font:inherit;width:100%;padding:12px;border-radius:10px;border:0;background:#fff;color:#000;margin:4px 0}
+.team{border-left:8px solid}
+.drsgo{background:var(--gold);color:#000;width:100%;font-size:20px;padding:20px 8px}#drsbox .muted{margin:8px 0}
+</style></head><body>
+<header><b>ZAS SCORER</b><span class="muted">live <span id="d0" class="dot"></span><span id="d1" class="dot"></span></span></header>
+<main id="app"></main>
+<div class="modal" id="modal"><div class="card" id="mbody"></div></div>
+<script>
+var D=window.ZAS,E=window.ZASEngine,KEY="zas_cur_match";
+var M=null; // {cfg, events}
+var live=new ZASLive(D.channel,null,function(up){d0.className="dot"+(up[0]?" on":"");d1.className="dot"+(up[1]?" on":"")});
+var DEV=localStorage.getItem("zas_dev")||Math.random().toString(36).slice(2,8);localStorage.setItem("zas_dev",DEV);
+var myTs=+localStorage.getItem("zas_my_ts")||0,locked=false,remote=null,lastState=null,view="gate";
+var sync=new ZASLive(D.channel,function(m){if(!m||!m.M||m.dev===DEV)return;if(!remote||m.ts>remote.ts)remote=m;
+  if(m.ts>myTs){locked=true;if(view==="main"||view==="locked")lockedView();else if(view==="home")home()}},null,"state");
+function pushState(){if(!M||locked)return;myTs=Date.now();localStorage.setItem("zas_my_ts",myTs);lastState={dev:DEV,ts:myTs,M:M};sync.send(lastState)}
+function rsum(){try{var rs=E.compute(remote.M.cfg,remote.M.events),ri=rs.inns[rs.cur];return remote.M.cfg.id+' · '+T(remote.M.cfg.a).name+' v '+T(remote.M.cfg.b).name+(rs.result?'<div class="big">'+h(rs.result)+'</div>':ri?'<div class="big">'+T(ri.bat).short+' '+ri.runs+'/'+ri.wkts+' ('+E.ov(ri.legal)+')</div>':'')}catch(e){return ""}}
+function lockedView(){view="locked";app.innerHTML='<div class="card"><h2>🔒 Another phone is scoring</h2><div class="muted">'+rsum()+'</div><div class="muted" style="margin-top:8px">Only one phone can score at a time. Take over to continue from the same ball. The other phone will stop.</div><div class="row" style="margin-top:12px"><button class="gold" onclick="takeover()">Take over scoring here</button></div></div><div class="row"><button onclick="home()">Home</button></div>'}
+function takeover(){if(!remote)return;if(!confirm("Take over scoring on this phone? The other phone will stop."))return;M=JSON.parse(JSON.stringify(remote.M));locked=false;save();main()}
+function save(){localStorage.setItem(KEY,JSON.stringify(M));pushState();localStorage.setItem("zas_match_"+M.cfg.id+"_"+M.cfg.started,JSON.stringify(M))}
+function load(){try{return JSON.parse(localStorage.getItem(KEY))}catch(e){return null}}
+function T(k){return D.teams[k]}
+function squad(k){return (D.squads[k]||[]).concat((M&&M.cfg.extra&&M.cfg.extra[k])||[])}
+function st(){return E.compute(M.cfg,M.events)}
+function push(){if(!M||locked)return;var s=st();live.send(E.snapshot(s,D))}
+setInterval(function(){push();if(lastState&&!locked)sync.send(lastState)},10000);
+function h(s){return s.replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+function modal(html){mbody.innerHTML=html;modal_el.style.display="flex"}var modal_el=document.getElementById("modal");
+function hideM(){modal_el.style.display="none"}
+
+function home(){view="home";
+  var cur=load(),html="";
+  if(locked&&remote){html+='<div class="card"><h2>🔒 Live match on another phone</h2><div class="muted">'+rsum()+'</div><div class="row"><button class="gold" onclick="takeover()">Take over scoring here</button></div></div>';}
+  else if(cur&&cur.cfg){M=cur;var s=st();var i=s.inns[s.cur];
+    html+='<div class="card"><h2>Continue match</h2><div class="muted">'+cur.cfg.id+' · '+T(cur.cfg.a).name+' v '+T(cur.cfg.b).name+'</div>'+(i?'<div class="big">'+T(i.bat).short+' '+i.runs+'/'+i.wkts+' ('+E.ov(i.legal)+')</div>':'')+'<div class="row"><button class="gold" onclick="main()">Continue</button></div></div>';}
+  html+='<div class="card"><h2>New match</h2><div class="list">';
+  D.fixtures.forEach(function(f){if(!f.a)return;html+='<button onclick="setup(\''+f.id+'\',\''+f.a+'\',\''+f.b+'\')"><span class="muted">'+f.id+' · '+f.date+' '+f.time+'</span><br>'+T(f.a).name+' v '+T(f.b).name+'</button>'});
+  html+='<button onclick="custom()">Other match (choose teams)…</button></div></div>';
+  app.innerHTML=html;
+}
+function custom(){var o=Object.keys(D.teams).map(function(k){return '<option value="'+k+'">'+T(k).name+'</option>'}).join("");
+  modal('<h2>Choose teams</h2><select id="ca">'+o+'</select><select id="cb">'+o+'</select><input id="cid" placeholder="Match name e.g. FINAL"><div class="row"><button onclick="hideM()">Cancel</button><button class="gold" onclick="hideM();setup(cid.value||\'MATCH\',ca.value,cb.value)">Next</button></div>');cb.selectedIndex=1}
+function setup(id,a,b){
+  if(locked&&!confirm("Another phone is scoring live. Starting a new match here will replace it on the overlay. Continue?"))return;
+  if(M&&M.events&&M.events.length&&!confirm("Start a NEW match? The current one stays saved on this phone."))return;
+  app.innerHTML='<div class="card"><h2>'+id+': '+T(a).name+' v '+T(b).name+'</h2>'+
+  '<div class="muted">Overs per side</div><input id="ov" type="number" value="20">'+
+  '<div class="muted">Players per side</div><input id="pl" type="number" value="11">'+
+  '<div class="muted">Toss won by</div><div class="row"><button id="tw_a" onclick="tw=\''+a+'\';mark()">'+T(a).name+'</button><button id="tw_b" onclick="tw=\''+b+'\';mark()">'+T(b).name+'</button></div>'+
+  '<div class="muted" style="margin-top:8px">Elected to</div><div class="row"><button id="el_bat" onclick="el=\'bat\';mark()">BAT</button><button id="el_bowl" onclick="el=\'bowl\';mark()">BOWL</button></div>'+
+  '<div class="row" style="margin-top:14px"><button onclick="home()">Back</button><button class="gold" onclick="start(\''+id+'\',\''+a+'\',\''+b+'\')">Start match</button></div></div>';
+  window.tw=null;window.el=null;
+}
+function mark(){["a","b"].forEach(function(x){var e=document.getElementById("tw_"+x);e.classList.toggle("sel",e.textContent===(tw&&T(tw).name))});["bat","bowl"].forEach(function(x){document.getElementById("el_"+x).classList.toggle("sel",el===x)})}
+function start(id,a,b){if(!tw||!el){alert("Choose toss winner and bat/bowl");return}
+  var bf=el==="bat"?tw:(tw===a?b:a);
+  locked=false;M={cfg:{id:id,a:a,b:b,overs:+ov.value||20,players:+pl.value||11,batFirst:bf,teams:D.teams,started:Date.now(),extra:{},tossText:T(tw).name+" won the toss and chose to "+el},events:[]};
+  save();main();
+}
+function ev(e){if(locked){lockedView();return}M.events.push(e);save();main()}
+function undo(){if(locked){lockedView();return}if(!M.events.length)return;M.events.pop();save();main()}
+
+function main(){
+  if(locked){lockedView();return}view="main";
+  var s=st(),i=s.inns[s.cur];push();
+  if(!i){home();return}
+  var bt=T(i.bat),bl=T(i.bowl);
+  if(s.result){app.innerHTML='<div class="card"><h2>Result</h2><div class="big">'+h(s.result)+'</div></div>'+cardBtns();return}
+  // required selections
+  if(!i.s&&!i.needBat&&i.order.length===0){return pickBat("s",s,i)}
+  if(!i.n&&!i.needBat&&i.order.length<2){return pickBat("n",s,i)}
+  if(i.needBat){return pickBat(i.needBat,s,i)}
+  if(i.needBowler||!i.bowler){return pickBowler(s,i)}
+  var sb=i.batters[i.s],nb=i.batters[i.n],bw=i.bowlers[i.bowler];
+  var dc=s.cur===1?E.dls(s):null;
+  var tgt=s.cur===1?('<div class="muted">'+(s.dls?'<b style="color:var(--gold)">DLS</b> target ':'Target ')+dc.target+' · need '+Math.max(0,dc.target-i.runs)+' off '+(i.maxBalls-i.legal)+' · DLS par '+dc.par+' ('+(i.runs-dc.par>=0?'+':'')+(i.runs-dc.par)+')</div>'):'<div class="muted">CRR '+(i.legal?(i.runs*6/i.legal).toFixed(2):"0.00")+(s.dls?' · <b style="color:var(--gold)">overs reduced</b>':'')+'</div>';
+  app.innerHTML='<div class="card team" style="border-color:'+bt.color+'"><div class="muted">'+M.cfg.id+' · Innings '+(s.cur+1)+(i.freeHit?' · <b style="color:var(--gold)">FREE HIT</b>':'')+'</div><div class="big">'+bt.name+' '+i.runs+'/'+i.wkts+' <span class="muted">('+E.ov(i.legal)+'/'+(i.maxBalls/6)+')</span></div>'+tgt+'</div>'+
+  '<div class="card"><div class="bat"><b>▶ '+h(i.s)+'</b><span>'+sb.r+' ('+sb.b+')</span></div><div class="bat"><span>'+h(i.n)+'</span><span>'+nb.r+' ('+nb.b+')</span></div>'+
+  '<div class="row" style="margin-top:6px"><button onclick="ev({t:\'swap\'})">⇄ Swap strike</button></div></div>'+
+  '<div class="card team" style="border-color:'+bl.color+'"><div class="bat"><span>🎯 '+h(i.bowler)+'</span><span>'+E.ov(bw.legal)+'-'+bw.md+'-'+bw.runs+'-'+bw.wk+'</span></div><div>'+i.overBalls.map(function(x){return '<span class="ball '+(x==="4"?"b4":x==="6"?"b6":x==="W"?"bW":"")+'">'+x+'</span>'}).join("")+'</div></div>'+
+  '<div class="grid"><button onclick="run(0)">0</button><button onclick="run(1)">1</button><button onclick="run(2)">2</button><button onclick="run(3)">3</button>'+
+  '<button class="b4" onclick="run(4)">4</button><button class="b6" onclick="run(6)">6</button><button onclick="run(5)">5</button><button class="wk" onclick="wicket()">W</button>'+
+  '<button class="ex" onclick="extra(\'wd\')">WD</button><button class="ex" onclick="extra(\'nb\')">NB</button><button class="ex" onclick="extra(\'b\')">BYE</button><button class="ex" onclick="extra(\'lb\')">LB</button></div>'+
+  '<div class="row" style="margin-top:10px"><button onclick="undo()">↶ UNDO</button><button class="gold" onclick="drs()">DRS</button><button onclick="menu()">☰ MORE</button></div>';
+}
+var DC=null;
+function drs(){modal('<h2>DRS · last ball</h2><div id="drsbox"></div><button onclick="hideM()" style="width:100%;margin-top:8px">Close</button>');if(!DC)DC=new DrsCtl(D.channel,function(){return document.getElementById("drsbox")});DC.html="";DC.draw()}
+function run(r){ev({t:"ball",kind:"run",runs:r})}
+function extra(k){var name={wd:"WIDE",nb:"NO BALL",b:"BYES",lb:"LEG BYES"}[k];
+  var opts=(k==="wd")?[0,1,2,3,4]:(k==="nb")?[0,1,2,3,4,6]:[1,2,3,4];
+  var lab=function(r){return k==="wd"?(r===0?"Wide only (1)":"+"+r+" ran/boundary ("+(1+r)+")"):k==="nb"?(r===0?"No ball only (1)":"Bat "+r+" ("+(1+r)+")"):r+" "+(k==="b"?"bye":"leg bye")+(r>1?"s":"")};
+  var html='<h2>'+name+'</h2><div class="list">'+opts.map(function(r){return '<button onclick="hideM();ev({t:\'ball\',kind:\''+k+'\',runs:'+r+'})">'+lab(r)+'</button>'}).join("");
+  if(k==="nb")html+='<div class="muted">No-ball and the batters ran byes (not off the bat):</div><div class="row">'+[1,2,3,4].map(function(r){return '<button onclick="hideM();ev({t:\'ball\',kind:\'nb\',runs:'+r+',nbBye:true})">nb+'+r+'b</button>'}).join("")+'</div>';
+  html+='</div><button onclick="hideM()" style="width:100%">Cancel</button>';modal(html)}
+var WK={};
+function wicket(){WK={how:null,out:"s",runs:0,kind:"run",fielder:""};var s=st(),i=s.inns[s.cur];
+  var hows=["Bowled","Caught","Caught & bowled","LBW","Run out","Stumped","Hit wicket","Retired out","Other"];
+  var f=squad(i.bowl).map(function(p){return '<option>'+h(p)+'</option>'}).join("");
+  modal('<h2>WICKET</h2><div class="muted">How out?</div><div class="grid" style="grid-template-columns:repeat(3,1fr)">'+hows.map(function(x){return '<button style="font-size:15px" onclick="WK.how=\''+x+'\';wkm(this)">'+x+'</button>'}).join("")+'</div>'+
+  '<div class="muted" style="margin-top:8px">Who is out?</div><div class="row"><button id="wo_s" class="sel" onclick="WK.out=\'s\';wko()">▶ '+h(i.s)+'</button><button id="wo_n" onclick="WK.out=\'n\';wko()">'+h(i.n)+'</button></div>'+
+  '<div class="muted" style="margin-top:8px">Runs completed (run out)</div><div class="row">'+[0,1,2,3].map(function(r){return '<button id="wr'+r+'" class="'+(r?"":"sel")+'" onclick="WK.runs='+r+';wkr()">'+r+'</button>'}).join("")+'</div>'+
+  '<div class="muted" style="margin-top:8px">Ball was</div><div class="row"><button id="wkk_run" class="sel" onclick="WK.kind=\'run\';wkk()">Legal</button><button id="wkk_wd" onclick="WK.kind=\'wd\';wkk()">Wide</button><button id="wkk_nb" onclick="WK.kind=\'nb\';wkk()">No ball</button></div>'+
+  '<div class="muted" style="margin-top:8px">Fielder (optional)</div><select id="wf"><option value="">-</option>'+f+'</select>'+
+  '<div class="row" style="margin-top:10px"><button onclick="hideM()">Cancel</button><button class="wk" onclick="wkgo()">Confirm OUT</button></div>')}
+function wkm(b){[].forEach.call(b.parentNode.children,function(x){x.classList.remove("sel")});b.classList.add("sel")}
+function wko(){wo_s.classList.toggle("sel",WK.out==="s");wo_n.classList.toggle("sel",WK.out==="n")}
+function wkr(){[0,1,2,3].forEach(function(r){document.getElementById("wr"+r).classList.toggle("sel",WK.runs===r)})}
+function wkk(){["run","wd","nb"].forEach(function(k){document.getElementById("wkk_"+k).classList.toggle("sel",WK.kind===k)})}
+function wkgo(){if(!WK.how){alert("Choose how out");return}hideM();ev({t:"ball",kind:WK.kind,runs:WK.runs,wk:{how:WK.how,out:WK.out,fielder:wf.value}})}
+
+function pickBat(slot,s,i){var used=i.order;var list=squad(i.bat).filter(function(p){return used.indexOf(p)<0});
+  var title=slot==="s"?(i.order.length===0?"Opening batter (on strike)":"New batter (on strike)"):(i.order.length<2?"Opening batter (non-striker)":"New batter (non-striker)");
+  app.innerHTML='<div class="card team" style="border-color:'+T(i.bat).color+'"><h2>'+title+'</h2><div class="muted">'+T(i.bat).name+' · '+i.runs+'/'+i.wkts+'</div><div class="list">'+list.map(function(p){return '<button onclick="ev({t:\'bat\',slot:\''+slot+'\',name:\''+p.replace(/'/g,"\\'")+'\'})">'+h(p)+'</button>'}).join("")+
+  '<button onclick="addP(\''+i.bat+'\',\'bat\',\''+slot+'\')">+ Add player not in list</button></div></div><div class="row"><button onclick="undo()">↶ UNDO</button><button onclick="menu()">☰ MORE</button></div>'}
+function pickBowler(s,i){var list=squad(i.bowl).filter(function(p){return p!==i.lastOverBowler});
+  app.innerHTML='<div class="card team" style="border-color:'+T(i.bowl).color+'"><h2>'+(i.legal?"Next over: who bowls?":"Opening bowler")+'</h2><div class="muted">'+T(i.bowl).name+(i.lastOverBowler?' · last over: '+h(i.lastOverBowler):'')+'</div><div class="list">'+list.map(function(p){var b=i.bowlers[p];return '<button onclick="ev({t:\'bowl\',name:\''+p.replace(/'/g,"\\'")+'\'})">'+h(p)+(b?' <span class="muted">'+E.ov(b.legal)+'-'+b.md+'-'+b.runs+'-'+b.wk+'</span>':'')+'</button>'}).join("")+
+  '<button onclick="addP(\''+i.bowl+'\',\'bowl\')">+ Add player not in list</button></div></div><div class="row"><button onclick="undo()">↶ UNDO</button><button onclick="menu()">☰ MORE</button></div>'}
+function addP(team,kind,slot){var n=prompt("Player name");if(!n)return;n=n.trim();M.cfg.extra=M.cfg.extra||{};(M.cfg.extra[team]=M.cfg.extra[team]||[]).push(n);
+  if(kind==="bat")ev({t:"bat",slot:slot,name:n});else ev({t:"bowl",name:n})}
+function menu(){modal('<h2>More</h2><div class="list">'+
+  '<button onclick="hideM();chBowler()">Change bowler (mid-over)</button>'+
+  '<button onclick="hideM();chBat()">Replace batter (retired hurt)</button>'+
+  '<button onclick="hideM();if(confirm(\'End this innings now?\'))ev({t:\'endinn\'})">End innings</button>'+
+  '<button onclick="hideM();rain()">🌧 Rain / overs reduced (DLS)</button>'+
+  '<button onclick="hideM();card()">Scorecard / share</button>'+
+  '<button onclick="hideM();home()">Home (match stays saved)</button>'+
+  '</div><button onclick="hideM()" style="width:100%">Close</button>')}
+function rain(){var s=st(),i=s.inns[s.cur],c=s.cur===0;
+  modal('<h2>🌧 Overs reduced (DLS)</h2><div class="muted">'+T(i.bat).name+' '+i.runs+'/'+i.wkts+' after '+E.ov(i.legal)+' of '+(i.maxBalls/6)+' overs</div>'+
+  '<div class="muted" style="margin-top:8px">New total overs for THIS innings</div><input id="rov" type="number" step="1" min="'+Math.ceil(i.legal/6)+'" value="'+(i.maxBalls/6)+'" oninput="rainPrev()">'+
+  (c?'<div class="muted">Overs for the chasing side</div><input id="rov2" type="number" step="1" value="'+(i.maxBalls/6)+'" oninput="rainPrev()">':'')+
+  '<div class="muted" id="rprev" style="margin:8px 0;color:#fff"></div>'+
+  '<div class="muted">No more play at all? Set the overs to the overs bowled so far ('+E.ov(i.legal)+') and the innings ends here.</div>'+
+  '<div class="row" style="margin-top:10px"><button onclick="hideM()">Cancel</button><button class="gold" onclick="rainGo()">Apply DLS</button></div>');rainPrev()}
+function rainEv(){var e={t:"rain",overs:+rov.value};var r2=document.getElementById("rov2");if(r2&&+r2.value)e.o2=+r2.value;return e}
+function rainPrev(){try{var e=rainEv(),i0=st().inns[st().cur];if(!(e.overs>=0)){rprev.textContent="";return}
+  if(e.overs*6<i0.legal){rprev.textContent="Can't be fewer than the overs already bowled";return}
+  var s2=E.compute(M.cfg,M.events.concat([e])),d=s2.cur===1?E.dls(s2):null;
+  rprev.innerHTML=d?('Revised target: <b>'+d.target+'</b> from '+d.overs2+' overs'):'Innings 1 now '+e.overs+' overs'+(e.o2?' · chase '+e.o2+' overs':'')}catch(x){rprev.textContent=""}}
+function rainGo(){var e=rainEv(),i0=st().inns[st().cur];if(!(e.overs>=0)||e.overs*6<i0.legal){alert("Check the overs");return}hideM();ev(e)}
+function chBowler(){var s=st(),i=s.inns[s.cur];modal('<h2>Change bowler</h2><div class="list">'+squad(i.bowl).map(function(p){return '<button onclick="hideM();ev({t:\'bowl\',name:\''+p.replace(/'/g,"\\'")+'\'})">'+h(p)+'</button>'}).join("")+'</div><button onclick="hideM()" style="width:100%">Cancel</button>')}
+function chBat(){var s=st(),i=s.inns[s.cur];modal('<h2>Which batter retires?</h2><div class="row"><button onclick="hideM();pickBat(\'s\',st(),st().inns[st().cur])">'+h(i.s)+'</button><button onclick="hideM();pickBat(\'n\',st(),st().inns[st().cur])">'+h(i.n)+'</button></div><button onclick="hideM()" style="width:100%;margin-top:8px">Cancel</button>')}
+function cardBtns(){return '<div class="row"><button class="gold" onclick="card()">Scorecard / share</button><button onclick="undo()">↶ UNDO</button><button onclick="home()">Home</button></div>'}
+function card(){var t=E.scorecardText(st(),D);app.innerHTML='<div class="card"><h2>Scorecard</h2><pre style="white-space:pre-wrap;font-size:13px">'+h(t)+'</pre></div><div class="row"><button class="gold" onclick="share()">Share (WhatsApp)</button><button onclick="copy()">Copy</button><button onclick="main()">Back</button></div>'}
+function share(){var t=E.scorecardText(st(),D);if(navigator.share)navigator.share({text:t}).catch(function(){});else location.href="https://wa.me/?text="+encodeURIComponent(t)}
+function copy(){navigator.clipboard.writeText(E.scorecardText(st(),D)).then(function(){alert("Copied")})}
+function gate(){if(localStorage.getItem("zas_pin_ok")===D.pinHash){home();return}
+  app.innerHTML='<div class="card"><h2>Scorer PIN</h2><input id="pin" type="password" inputmode="numeric" maxlength="8"><div class="row" style="margin-top:8px"><button class="gold" onclick="tryPin()">Unlock</button></div><div class="muted">Ask the organiser for the PIN.</div></div>'}
+function sha(x){return crypto.subtle.digest("SHA-256",new TextEncoder().encode("zasprm:"+x)).then(function(b){return Array.prototype.map.call(new Uint8Array(b),function(v){return ("0"+v.toString(16)).slice(-2)}).join("")})}
+function tryPin(){sha(pin.value.trim()).then(function(x){if(x===D.pinHash){localStorage.setItem("zas_pin_ok",x);home()}else alert("Wrong PIN")})}
+gate();
+</script></body></html>

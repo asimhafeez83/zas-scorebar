@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ZAS Live Overlay</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@600;800;900&display=swap" rel="stylesheet">
+<script src="mqtt.min.js"></script>
+<script src="data.js"></script><script src="live.js"></script><script src="drs-net.js"></script><script src="drs-rtc.js"></script>
+<style>
+html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-family:Inter,system-ui,sans-serif}
+.stage{position:absolute;left:50%;top:50%;width:min(100vw,177.78vh);height:min(100vh,56.25vw);transform:translate(-50%,-50%);--u:calc(min(100vw,177.78vh)/100)}
+#bar{position:absolute;left:3%;right:3%;bottom:4%;height:calc(var(--u)*6.4);display:flex;align-items:stretch;border-radius:calc(var(--u)*1);overflow:hidden;
+  box-shadow:0 calc(var(--u)*.3) calc(var(--u)*1.2) #0008;background:#0d1016;color:#fff;transition:opacity .4s,transform .4s}
+#bar.hide{opacity:0;transform:translateY(40%)}
+.tri{position:absolute;left:0;right:0;top:0;height:calc(var(--u)*.35);display:flex}.tri i{flex:1}
+.blk{display:flex;align-items:center;padding:0 calc(var(--u)*1.1);gap:calc(var(--u)*.8)}
+#team{min-width:19%;font-weight:900}
+#team .crest{width:calc(var(--u)*4.6);height:calc(var(--u)*4.6);object-fit:contain}
+#team .nm{font-size:calc(var(--u)*1.45);letter-spacing:.05em;opacity:.95}
+#team .sc{font-size:calc(var(--u)*3);line-height:1}
+#team .ov{font-size:calc(var(--u)*1.3);font-weight:800;opacity:.9;margin-left:calc(var(--u)*.4)}
+#bats{flex:1.7;background:#1b1f29;gap:calc(var(--u)*1.2)}
+.pl{display:flex;align-items:center;gap:calc(var(--u)*.6);flex:1;min-width:0}
+.ph{width:calc(var(--u)*4.2);height:calc(var(--u)*4.2);border-radius:50%;flex:none;background:#2c3240 center/cover;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:calc(var(--u)*1.5);border:calc(var(--u)*.22) solid #fff3}
+.pn{font-weight:800;font-size:calc(var(--u)*1.35);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pr{font-weight:900;font-size:calc(var(--u)*1.9)}.pr small{font-size:.6em;opacity:.75;font-weight:700}
+.str .pn::before{content:"▶ ";color:#e8b83c}
+.ns{opacity:.75}.ns .ph{width:calc(var(--u)*3.2);height:calc(var(--u)*3.2)}
+#bowl{flex:1.05;background:#232836}
+#overs{display:flex;gap:calc(var(--u)*.35);padding:0 calc(var(--u)*1)}
+.b{min-width:calc(var(--u)*2.1);height:calc(var(--u)*2.1);border-radius:calc(var(--u)*1.05);background:#2c3240;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:calc(var(--u)*1.05);padding:0 calc(var(--u)*.3)}
+.b.f{background:#1F6FDD}.b.s{background:#22B14C}.b.w{background:#DC2634}.b.x{background:#5a4b9c}
+#strip{position:absolute;left:3%;bottom:calc(4% + var(--u)*6.4);display:flex;gap:calc(var(--u)*.5);transition:opacity .4s}
+.tag{background:#0d1016e6;color:#fff;font-weight:800;font-size:calc(var(--u)*1.15);padding:calc(var(--u)*.35) calc(var(--u)*.9);border-radius:calc(var(--u)*.5) calc(var(--u)*.5) 0 0;letter-spacing:.04em}
+.tag.gold{background:#e8b83c;color:#0d1016}.tag.red{background:#DC2634}.tag.grn{background:#22B14C}
+#pop{position:absolute;left:50%;top:30%;transform:translate(-50%,-50%) scale(.6);opacity:0;text-align:center;transition:all .35s cubic-bezier(.2,1.6,.4,1);pointer-events:none}
+#pop.on{opacity:1;transform:translate(-50%,-50%) scale(1)}
+#pop .big{font-weight:900;font-size:calc(var(--u)*8);line-height:1;color:#fff;text-shadow:0 calc(var(--u)*.3) calc(var(--u)*1.5) #000a;letter-spacing:.04em;padding:calc(var(--u)*1) calc(var(--u)*3);border-radius:calc(var(--u)*1.2)}
+#pop .sub{display:inline-block;margin-top:calc(var(--u)*.8);background:#0d1016e6;color:#fff;font-weight:800;font-size:calc(var(--u)*1.8);padding:calc(var(--u)*.5) calc(var(--u)*1.5);border-radius:calc(var(--u)*.6)}
+#res{position:absolute;left:50%;top:40%;transform:translate(-50%,-50%);display:none;text-align:center;background:#0d1016ee;color:#fff;border-radius:calc(var(--u)*1.2);padding:calc(var(--u)*1.6) calc(var(--u)*3);border:calc(var(--u)*.25) solid #e8b83c}
+#res .t{font-size:calc(var(--u)*1.4);color:#e8b83c;font-weight:800;letter-spacing:.1em}#res .r{font-size:calc(var(--u)*3);font-weight:900;margin-top:calc(var(--u)*.4)}
+</style></head><body>
+<div class="stage">
+  <div id="strip"></div>
+  <div id="bar" class="hide">
+    <div class="tri"><i style="background:#22B14C"></i><i style="background:#1F6FDD"></i><i style="background:#F5C400"></i><i style="background:#DC2634"></i></div>
+    <div class="blk" id="team"></div>
+    <div class="blk" id="bats"></div>
+    <div class="blk" id="bowl"></div>
+    <div id="overs" class="blk"></div>
+  </div>
+  <div id="pop"><div class="big" id="popb"></div><div><span class="sub" id="pops"></span></div></div>
+  <div id="res"><div class="t">RESULT</div><div class="r" id="rest"></div></div>
+</div>
+<script>
+var D=window.ZAS,Q=new URLSearchParams(location.search),lastSeq=null,first=true,cur=null,popT=null;
+function T(k){return D.teams[k]||{name:k,short:k,color:"#444",ink:"#fff"}}
+function ini(n){return (n||"").split(/\s+/).map(function(w){return w[0]}).join("").slice(0,2).toUpperCase()}
+function ph(p,col){if(!p)return "";var style=p.photo?'background-image:url('+encodeURIComponent(p.photo)+')':'background:'+col;return '<div class="ph" style="'+style+'">'+(p.photo?"":ini(p.name))+'</div>'}
+function bcls(x){return x==="4"?"f":x==="6"?"s":x==="W"?"w":/wd|nb|lb|b/.test(x)?"x":""}
+function render(s){
+  if(!s||!s.ok){bar.classList.add("hide");strip.innerHTML="";return}
+  cur=s;var bt=T(s.bat),bl=T(s.bowl);
+  bar.classList.toggle("hide",!!s.result);
+  team.style.background=bt.color;team.style.color=bt.ink;
+  team.innerHTML='<img class="crest" src="'+bt.crest+'" onerror="this.style.display=\'none\'"><div><div class="nm">'+bt.short+'</div></div><div class="sc">'+s.runs+'-'+s.wkts+'</div><div class="ov">'+s.ov+'</div>';
+  var p=function(x,cls){if(!x)return '<div class="pl '+cls+'"></div>';return '<div class="pl '+cls+'">'+ph(x,bt.color)+'<div style="min-width:0"><div class="pn">'+x.name+'</div><div class="pr">'+x.r+' <small>('+x.b+')</small></div></div></div>'};
+  bats.innerHTML=p(s.s,"str")+p(s.n,"ns");
+  bowl.innerHTML=s.bowler?'<div class="pl">'+ph(s.bowler,bl.color)+'<div style="min-width:0"><div class="pn">'+s.bowler.name+'</div><div class="pr" style="font-size:calc(var(--u)*1.5)">'+s.bowler.fig+'</div></div></div>':'';
+  overs.innerHTML=(s.thisOver||[]).slice(-8).map(function(x){return '<div class="b '+bcls(x)+'">'+x+'</div>'}).join("");
+  var tags='<div class="tag">'+D.tournament+' · '+s.match+'</div>';
+  if(s.innings===2&&s.target){tags+='<div class="tag gold">'+(s.dls?'DLS TARGET '+s.target+' · ':'')+'NEED '+s.need+' OFF '+s.ballsLeft+' · RRR '+s.rrr+'</div>';
+    if(s.par!=null&&!s.done){var d=s.parDiff;tags+='<div class="tag '+(d>=0?'grn':'red')+'">DLS PAR '+s.par+' · '+(d>0?d+' AHEAD':d<0?(-d)+' BEHIND':'LEVEL')+'</div>'}}
+  else tags+='<div class="tag">CRR '+s.crr+'</div>'+(s.dls?'<div class="tag gold">OVERS REDUCED · '+s.maxOv+' OV</div>':'');
+  if(s.part&&s.part.balls>=12)tags+='<div class="tag">PARTNERSHIP '+s.part.runs+' ('+s.part.balls+')</div>';
+  if(s.freeHit)tags+='<div class="tag red">FREE HIT</div>';
+  strip.innerHTML=s.result?"":tags;
+  if(s.result){res.style.display="block";rest.textContent=s.result}else res.style.display="none";
+  var L=s.last;
+  if(L&&L.seq!==lastSeq){if(!first&&L.type&&L.type!=="RESULT")pop(L,s);lastSeq=L.seq}
+  first=false;
+}
+function pop(L,s){var col={FOUR:"#1F6FDD",SIX:"#22B14C",WICKET:"#DC2634",FIFTY:"#e8b83c",HUNDRED:"#e8b83c","FIVE WICKETS":"#e8b83c","INNINGS BREAK":"#0d1016"}[L.type]||"#0d1016";
+  popb.textContent=L.type==="INNINGS BREAK"?"INNINGS BREAK":L.type;popb.style.background=col;
+  var sub=L.type==="WICKET"?(L.name+" · "+(L.how||"")):(L.type==="FIFTY"||L.type==="HUNDRED")?(L.name+" "+L.r):L.type==="FIVE WICKETS"?L.name:(L.type==="INNINGS BREAK"&&s.target)?("TARGET "+s.target):(s.s?s.s.name:"");
+  pops.textContent=sub;pops.style.display=sub?"inline-block":"none";
+  clearTimeout(popT);pop_el.classList.add("on");popT=setTimeout(function(){pop_el.classList.remove("on")},L.type==="INNINGS BREAK"?6000:3500)}
+var pop_el=document.getElementById("pop");
+if(Q.has("demo")){
+  var seq=0,i=0,demo=[["0","1"],["4"],["1"],["6"],["W"],["2"]];
+  var st={ok:true,seq:0,match:"M1",bat:"green",bowl:"blue",runs:96,wkts:2,ov:"11.3",crr:"8.35",innings:1,
+    s:{name:"Farman Sahil",r:48,b:31,photo:D.photos["Farman Sahil"]||""},n:{name:"Asim Hafeez",r:22,b:18,photo:D.photos["Asim Hafeez"]||""},
+    bowler:{name:"Anwar Saleem",fig:"2.3-0-21-1",photo:D.photos["Anwar Saleem"]||""},thisOver:["1","0","4"],part:{runs:41,balls:26},last:null};
+  render(st);
+  setInterval(function(){var t=["FOUR","SIX","WICKET","FIFTY"][i%4];i++;st.seq++;st.last={seq:st.seq,type:t,name:t==="WICKET"?"Asim Hafeez":"Farman Sahil",how:"Caught",r:50};
+    st.runs+=t==="FOUR"?4:t==="SIX"?6:0;st.freeHit=(i%3===0);if(t==="FIFTY"){st.s.r=50}render(st)},5000);
+}else{
+  new ZASLive(D.channel,function(s){if(!cur||!s.ts||s.ts>=(cur.ts||0))render(s)});
+}
+</script><script src="drs-ov.js"></script></body></html>

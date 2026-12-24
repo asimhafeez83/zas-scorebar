@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>ZPL Live Score</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Inter,-apple-system,Segoe UI,Roboto,sans-serif;background:#12161e;color:#fff;min-height:100vh}
+.bar{height:6px;display:flex}.bar i{flex:1}
+.top{padding:14px 16px 8px;display:flex;align-items:center;gap:10px}
+.top h1{font-size:15px;font-weight:900;letter-spacing:.5px;color:#E8B83A;flex:1}
+.dot{width:9px;height:9px;border-radius:50%;background:#555;display:inline-block;margin-left:6px}.dot.on{background:#22cc22}
+.upd{font-size:11px;color:#8b93a5;font-weight:600}
+.card{margin:8px 12px;background:#1d2330;border-radius:14px;padding:14px}
+.teams{font-size:13px;color:#8b93a5;font-weight:700;margin-bottom:8px}
+.score{display:flex;align-items:center;gap:12px}
+.score img{width:52px;height:52px;object-fit:contain}
+.score .tn{font-weight:900;font-size:18px}
+.score .big{font-weight:900;font-size:40px;letter-spacing:-1px;line-height:1}
+.score .ov{font-size:15px;color:#8b93a5;font-weight:700}
+.eq{margin-top:10px;font-weight:800;font-size:14px;color:#E8B83A}
+.prev{margin-top:6px;font-size:13px;color:#c9cfdb;font-weight:700}
+.res{margin:8px 12px;background:#E8B83A;color:#0d1016;border-radius:14px;padding:14px;text-align:center;font-weight:900;font-size:20px}
+.row{display:flex;justify-content:space-between;padding:7px 0;font-size:15px;font-weight:700;border-top:1px solid #2a3140}
+.row:first-child{border-top:0}.row b{font-weight:900}.row em{font-style:normal;color:#8b93a5;font-size:13px}
+.lbl{font-size:11px;color:#8b93a5;font-weight:800;letter-spacing:1px;margin-bottom:4px}
+.balls{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
+.balls span{min-width:30px;height:30px;padding:0 6px;border-radius:15px;background:#2a3140;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:13px}
+.b4{background:#1F6FDD!important}.b6{background:#22B14C!important}.bW{background:#DC2634!important}.bx{background:#7b4bd6!important}
+.tabs{display:flex;margin:12px 12px 0;gap:6px}
+.tabs button{flex:1;padding:10px;border:0;border-radius:10px;background:#1d2330;color:#8b93a5;font-weight:900;font-size:13px}
+.tabs button.on{background:#E8B83A;color:#0d1016}
+.ih{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:10px;font-weight:900;font-size:16px;margin-bottom:6px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{font-size:11px;color:#8b93a5;font-weight:800;text-align:right;padding:6px 4px}
+td{text-align:right;padding:7px 4px;border-top:1px solid #2a3140;font-weight:700;vertical-align:top}
+th:first-child,td:first-child{text-align:left}
+td .dm{display:block;font-size:11px;color:#8b93a5;font-weight:600}
+.tot td{font-weight:900;background:#232a39}
+.fow{font-size:12px;color:#8b93a5;padding:8px 2px;line-height:1.5}
+.ovr{font-size:13px;padding:6px 0;border-top:1px solid #2a3140}
+.ovr b{display:inline-block;min-width:42px}
+.empty{padding:40px 20px;text-align:center;color:#8b93a5;font-weight:700}
+.foot{text-align:center;font-size:11px;color:#5c6577;padding:18px}
+</style></head>
+<body>
+<div class="bar"><i style="background:#22B14C"></i><i style="background:#1F6FDD"></i><i style="background:#F5C400"></i><i style="background:#DC2634"></i></div>
+<div class="top"><h1>ZAS PREMIER LEAGUE · LIVE</h1><span class="upd" id="upd"></span><span class="dot" id="d0"></span><span class="dot" id="d1"></span></div>
+<div id="app"><div class="empty">Connecting…</div></div>
+<div class="foot">Updates automatically · view only</div>
+<script src="mqtt.min.js"></script><script src="data.js"></script><script src="dls.js"></script><script src="engine.js"></script><script src="live.js"></script>
+<script>
+var D=window.ZAS,E=window.ZASEngine,app=document.getElementById('app'),M=null,lastTs=0,tab='live';
+function h(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function T(k){return (D.teams&&D.teams[k])||{name:k,short:k,color:'#555',ink:'#fff'}}
+function nm(n){n=String(n||'');return n.charAt(0).toUpperCase()+n.slice(1)}
+function ovs(l){return Math.floor(l/6)+(l%6?'.'+(l%6):'')}
+function how(b){if(!b.out)return 'not out';var x=b.how||'';
+  var m=x.match(/^Caught \((.+)\) b (.+)$/);if(m)return 'c '+nm(m[1])+' b '+nm(m[2]);
+  m=x.match(/^Caught & bowled.* b (.+)$/);if(m)return 'c & b '+nm(m[1]);
+  m=x.match(/^Caught b (.+)$/);if(m)return 'ct b '+nm(m[1]);
+  m=x.match(/^Bowled b (.+)$/);if(m)return 'b '+nm(m[1]);
+  m=x.match(/^Stumped(?: \((.+)\))? b (.+)$/);if(m)return 'st '+(m[1]?nm(m[1])+' ':'')+'b '+nm(m[2]);
+  m=x.match(/^LBW b (.+)$/);if(m)return 'lbw b '+nm(m[1]);
+  if(/^Run out/.test(x))return 'run out';return x}
+function chip(l){l=String(l);var c=l==='4'?'b4':l==='6'?'b6':/W/.test(l)?'bW':/[a-z]/.test(l)?'bx':'';return '<span class="'+c+'">'+h(l)+'</span>'}
+function render(){
+  if(!M||!M.cfg){app.innerHTML='<div class="empty">No live match right now.<br>The score will show here when scoring starts.</div>';return}
+  var cfg=Object.assign({},M.cfg,{teams:D.teams}),st=E.compute(cfg,M.events||[]),fx=(D.fixtures||[]).filter(function(f){return f.id===cfg.id})[0];
+  var inn=st.inns[st.cur],html='';
+  html+='<div class="card"><div class="teams">'+h(cfg.id)+' · '+h(T(cfg.a).name)+' v '+h(T(cfg.b).name)+(fx&&fx.date?' · '+h(fx.date):'')+'</div>';
+  if(inn){var t=T(inn.bat);
+    html+='<div class="score"><img src="'+h(t.crest||'')+'" onerror="this.style.display=\'none\'"><div style="flex:1"><div class="tn" style="color:'+t.color+'">'+h(t.name)+'</div><div class="ov">'+ovs(inn.legal)+' / '+cfg.overs+' ov'+(inn.legal?' · CRR '+(6*inn.runs/inn.legal).toFixed(2):'')+'</div></div><div class="big">'+inn.runs+'/'+inn.wkts+'</div></div>';
+    if(st.cur===1&&!st.result){var dc=ZASEngine.dls(st),tg=dc.target,need=tg-inn.runs,bl=inn.maxBalls-inn.legal;html+='<div class="eq">'+(st.dls?'DLS target '+tg+' · ':'')+'Need '+need+' off '+bl+' balls'+(bl?' · RRR '+(6*need/bl).toFixed(2):'')+' · DLS par '+dc.par+'</div>'}
+    if(st.cur===1){var p=st.inns[0];html+='<div class="prev">'+h(T(p.bat).name)+' '+p.runs+'/'+p.wkts+' ('+ovs(p.legal)+')</div>'}
+    else if(cfg.tossText)html+='<div class="prev">'+h(cfg.tossText)+'</div>';
+  }
+  html+='</div>';
+  if(st.result)html+='<div class="res">'+h(st.result.toUpperCase())+'</div>';
+  html+='<div class="tabs"><button class="'+(tab==='live'?'on':'')+'" onclick="tab=\'live\';render()">LIVE</button><button class="'+(tab==='card'?'on':'')+'" onclick="tab=\'card\';render()">SCORECARD</button><button class="'+(tab==='overs'?'on':'')+'" onclick="tab=\'overs\';render()">OVERS</button></div>';
+  if(tab==='live'&&inn&&!st.result){
+    html+='<div class="card"><div class="lbl">BATTING</div>';
+    ['s','n'].forEach(function(k){var n=inn[k];if(!n)return;var b=inn.batters[n];html+='<div class="row"><span>'+(k==='s'?'▶ ':'')+h(nm(n))+'</span><b>'+b.r+' <em>('+b.b+')</em></b></div>'});
+    if(inn.bowler){var bw=inn.bowlers[inn.bowler];html+='<div class="lbl" style="margin-top:10px">BOWLING</div><div class="row"><span>'+h(nm(inn.bowler))+'</span><b>'+ovs(bw.legal)+'-'+bw.md+'-'+bw.runs+'-'+bw.wk+'</b></div>'}
+    html+='<div class="lbl" style="margin-top:10px">THIS OVER</div><div class="balls">'+(inn.overBalls.length?inn.overBalls.map(chip).join(''):'<span>–</span>')+'</div>';
+    if(inn.fow.length){var f=inn.fow[inn.fow.length-1];html+='<div class="prev" style="margin-top:10px">Last wicket: '+h(nm(f.name))+' · '+f.runs+'-'+f.w+' ('+h(f.ov)+')</div>'}
+    html+='</div>';
+  }
+  if(tab==='card'||(tab==='live'&&st.result)){
+    st.inns.forEach(function(I){var t=T(I.bat),tb=T(I.bowl),ex=I.ext.wd+I.ext.nb+I.ext.b+I.ext.lb;
+      html+='<div class="card"><div class="ih" style="background:'+t.color+';color:'+t.ink+'"><span>'+h(t.name)+'</span><span>'+I.runs+'/'+I.wkts+' ('+ovs(I.legal)+')</span></div>';
+      html+='<table><tr><th>BATTER</th><th>R</th><th>B</th><th>4s</th><th>6s</th><th>SR</th></tr>';
+      I.order.forEach(function(n){var b=I.batters[n];html+='<tr><td>'+h(nm(n))+'<span class="dm">'+h(how(b))+'</span></td><td><b>'+b.r+'</b></td><td>'+b.b+'</td><td>'+b.f+'</td><td>'+b.x+'</td><td>'+(b.b?(100*b.r/b.b).toFixed(1):'-')+'</td></tr>'});
+      html+='<tr><td>Extras <span class="dm">wd '+I.ext.wd+', nb '+I.ext.nb+', b '+I.ext.b+', lb '+I.ext.lb+'</span></td><td><b>'+ex+'</b></td><td colspan="4"></td></tr>';
+      html+='<tr class="tot"><td>TOTAL</td><td>'+I.runs+'/'+I.wkts+'</td><td colspan="4">'+ovs(I.legal)+' ov</td></tr></table>';
+      if(I.fow.length)html+='<div class="fow"><b>FOW:</b> '+I.fow.map(function(f){return f.runs+'-'+f.w+' ('+h(nm(f.name).replace(/\s*\(c\)/,''))+', '+f.ov+')'}).join(', ')+'</div>';
+      html+='<table><tr><th style="color:'+tb.color+'">BOWLER</th><th>O</th><th>M</th><th>R</th><th>W</th><th>ECON</th></tr>';
+      I.bowlOrder.forEach(function(n){var b=I.bowlers[n];html+='<tr><td>'+h(nm(n))+'</td><td>'+ovs(b.legal)+'</td><td>'+b.md+'</td><td>'+b.runs+'</td><td><b>'+b.wk+'</b></td><td>'+(b.legal?(6*b.runs/b.legal).toFixed(2):'-')+'</td></tr>'});
+      html+='</table></div>'});
+  }
+  if(tab==='overs'){
+    st.inns.slice().reverse().forEach(function(I){var t=T(I.bat);
+      html+='<div class="card"><div class="ih" style="background:'+t.color+';color:'+t.ink+'"><span>'+h(t.name)+'</span><span>'+I.runs+'/'+I.wkts+'</span></div>';
+      if(I.overBalls.length&&!I.done)html+='<div class="ovr"><b>Ov '+(I.overs.length+1)+'</b> '+h(nm(I.bowler))+' <div class="balls">'+I.overBalls.map(chip).join('')+'</div></div>';
+      I.overs.slice().reverse().forEach(function(o,j){var n=I.overs.length-j;html+='<div class="ovr"><b>Ov '+n+'</b> '+h(nm(o.bowler))+' · '+o.runs+' runs<div class="balls">'+o.balls.map(chip).join('')+'</div></div>'});
+      html+='</div>'});
+  }
+  app.innerHTML=html;
+  document.getElementById('upd').textContent=lastTs?'Updated '+new Date(lastTs).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}):'';
+}
+var got=false;
+new ZASLive(D.channel,function(m){if(!m||!m.M)return;if(m.ts<lastTs)return;lastTs=m.ts;M=m.M;got=true;render()},function(s){document.getElementById('d0').className='dot'+(s[0]?' on':'');document.getElementById('d1').className='dot'+(s[1]?' on':'')},"state");
+setTimeout(function(){if(!got)render()},6000);
+</script>
+</body></html>

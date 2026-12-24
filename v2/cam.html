@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>DRS umpire phone</title>
+<script src="mqtt.min.js"></script><script src="data.js"></script><script src="live.js"></script>
+<script src="drs-net.js"></script><script src="drs-rtc.js"></script><script src="drs-clip.js"></script><script src="review-core.js"></script>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
+html,body{margin:0;height:100%;background:#000;color:#fff;font-family:system-ui,-apple-system,Roboto,sans-serif;overflow:hidden}
+#v,#ov{position:fixed;inset:0;width:100%;height:100%;object-fit:contain}
+#ov{touch-action:none}
+#top{position:fixed;left:0;right:0;top:0;padding:8px 12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:linear-gradient(#000c,#0000);font-size:13px;z-index:3}
+.p{padding:4px 9px;border-radius:12px;background:#2c3240;font-weight:700}.p.ok{background:#1b7a3a}.p.bad{background:#a01b24}
+#bot{position:fixed;left:0;right:0;bottom:0;padding:10px 12px;display:flex;gap:8px;flex-wrap:wrap;background:linear-gradient(#0000,#000c);z-index:3}
+button,select{font:inherit;font-weight:700;color:#fff;background:#2c3240;border:0;border-radius:12px;padding:12px 14px}
+.gold{background:#e8b83c;color:#000}
+#msg{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);max-width:88%;background:#000d;border-radius:16px;padding:16px;text-align:center;z-index:4;line-height:1.45}
+#mag{position:fixed;width:150px;height:150px;border-radius:50%;border:3px solid #e8b83c;overflow:hidden;z-index:5;display:none;pointer-events:none}
+input{font:inherit;padding:12px;border-radius:10px;border:0;width:100%;margin:8px 0}
+</style></head><body>
+<video id="v" playsinline muted autoplay></video><canvas id="ov"></canvas>
+<canvas id="mag" width="150" height="150"></canvas>
+<div id="top"><span class="p" id="sLink">server …</span><span class="p" id="sOv">overlay: no</span><span class="p" id="sFps">– fps</span><span class="p" id="sBuf">buffer 0 s</span><span class="p" id="sCal">stumps not marked</span><span class="p" id="sBall">no ball yet</span></div>
+<div id="bot" style="display:none"><select id="cams"></select><button id="bCal">Mark stumps</button><button id="bTest">Test replay</button></div>
+<div id="msg"></div>
+<script>
+var Q=new URLSearchParams(location.search),CH=Q.get("ch")||ZAS.channel,END=Q.get("end")||"1";
+var $=function(i){return document.getElementById(i)},msg=$("msg");
+function say(h){msg.innerHTML=h;msg.style.display=h?"block":"none"}
+function pill(e,t,c){e.textContent=t;e.className="p"+(c?" "+c:"")}
+
+// ---------- PIN (same as the scorer) ----------
+function sha(x){return crypto.subtle.digest("SHA-256",new TextEncoder().encode("zasprm:"+x)).then(function(b){return Array.prototype.map.call(new Uint8Array(b),function(v){return ("0"+v.toString(16)).slice(-2)}).join("")})}
+function gate(){var ok=false;try{ok=localStorage.getItem("zas_pin_ok")===ZAS.pinHash}catch(e){}
+  if(ok)return intro();
+  say('<b>DRS umpire phone</b><br>Scorer PIN<input id="pin" type="password" inputmode="numeric"><button class="gold" id="go">Unlock</button>');
+  $("go").onclick=function(){sha($("pin").value.trim()).then(function(x){if(x===ZAS.pinHash){try{localStorage.setItem("zas_pin_ok",x)}catch(e){}intro()}else alert("Wrong PIN")})}}
+function intro(){say('<b>DRS umpire phone · end '+END+'</b><br>Phone on a tripod behind the bowler\'s end, sideways, all 6 stumps in view.<br>Allow the camera, then mark the stumps.<br><br><button class="gold" id="st">Start camera</button>');$("st").onclick=start}
+
+// ---------- camera ----------
+var v=$("v"),ov=$("ov"),W=0,H=0,stream=null,wl=null;
+function start(){say("Opening the camera…");openCam(null).then(function(){say("");$("bot").style.display="flex";listCams();lock();loop();restoreCal()}).catch(function(e){say("Camera did not open: "+(e&&e.message||e)+'<br><br><button class="gold" onclick="location.reload()">Try again</button>')})}
+function openCam(id){if(stream)stream.getTracks().forEach(function(t){t.stop()});
+  var c={width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:60}};if(id)c.deviceId={exact:id};else c.facingMode={ideal:"environment"};
+  return navigator.mediaDevices.getUserMedia({video:c,audio:false}).then(function(s){stream=s;v.srcObject=s;return v.play()}).then(function(){return new Promise(function(r){(function w(){if(v.videoWidth){W=v.videoWidth;H=v.videoHeight;size();r()}else setTimeout(w,50)})()})})}
+function listCams(){navigator.mediaDevices.enumerateDevices().then(function(d){var c=d.filter(function(x){return x.kind==="videoinput"&&!/front/i.test(x.label)});
+  $("cams").innerHTML=c.map(function(x,i){return '<option value="'+x.deviceId+'">'+(x.label||("Camera "+(i+1)))+'</option>'}).join("");
+  var cur=stream.getVideoTracks()[0].getSettings().deviceId;if(cur)$("cams").value=cur;
+  $("cams").onchange=function(){clip.clear();CAL=null;saveCal();openCam(this.value).then(draw)}})}
+function lock(){if(navigator.wakeLock)navigator.wakeLock.request("screen").then(function(x){wl=x}).catch(function(){})}
+document.addEventListener("visibilitychange",function(){if(!document.hidden&&stream)lock()});
+function size(){var r=window.devicePixelRatio||1;ov.width=innerWidth*r;ov.height=innerHeight*r;draw()}
+addEventListener("resize",size);
+
+// ---------- capture loop: real frame times, small JPEGs in memory ----------
+var clip=new DrsClip(),frames=0,fT=performance.now(),fps=0;
+function onFrame(now,md){
+  var t=(md&&md.captureTime)||(md&&md.expectedDisplayTime)||now;
+  frames++;if(now-fT>2000){fps=Math.round(frames*1000/(now-fT));frames=0;fT=now;pill($("sFps"),fps+" fps",fps>=50?"ok":fps<25?"bad":"");pill($("sBuf"),"buffer "+clip.seconds()+" s",clip.seconds()>8?"ok":"")}
+  clip.push(v,t,W,H,CAL);next()}
+function next(){if(v.requestVideoFrameCallback)v.requestVideoFrameCallback(onFrame);else requestAnimationFrame(function(t){onFrame(t,null)})}
+function loop(){next()}
+
+// ---------- calibration: 8 taps on the stump corners ----------
+var CAL=null,taps=null;
+var NAMES=["BOWLER'S end: bottom LEFT of the stumps","BOWLER'S end: bottom RIGHT","BOWLER'S end: top RIGHT","BOWLER'S end: top LEFT","BATTER'S end: bottom LEFT of the stumps","BATTER'S end: bottom RIGHT","BATTER'S end: top RIGHT","BATTER'S end: top LEFT"];
+function key(){return "drs_cal_"+CH+"_"+END}
+function saveCal(){try{if(CAL)localStorage.setItem(key(),JSON.stringify(CAL));else localStorage.removeItem(key())}catch(e){}status()}
+function restoreCal(){try{var c=JSON.parse(localStorage.getItem(key()));if(c&&c.W===W&&c.H===H)CAL=c}catch(e){}draw();status();pill($("sCal"),CAL?"stumps marked":"mark the stumps",CAL?"ok":"bad")}
+$("bCal").onclick=function(){taps=[];say("");ask();draw()};
+function ask(){pill($("sCal"),(taps.length+1)+"/8 "+NAMES[taps.length],"bad")}
+function toImg(x,y){var s=Math.min(innerWidth/W,innerHeight/H),ox=(innerWidth-W*s)/2,oy=(innerHeight-H*s)/2;return [(x-ox)/s,(y-oy)/s,s,ox,oy]}
+var mag=$("mag");
+function magAt(x,y){var p=toImg(x,y),r=22;mag.style.display="block";mag.style.left=Math.min(innerWidth-160,Math.max(10,x-75))+"px";mag.style.top=(y>190?y-180:y+40)+"px";
+  var c=mag.getContext("2d");c.fillStyle="#000";c.fillRect(0,0,150,150);c.imageSmoothingEnabled=false;try{c.drawImage(v,p[0]-r,p[1]-r,2*r,2*r,0,0,150,150)}catch(e){}
+  c.strokeStyle="#e8b83c";c.lineWidth=2;c.beginPath();c.moveTo(75,55);c.lineTo(75,95);c.moveTo(55,75);c.lineTo(95,75);c.stroke()}
+ov.addEventListener("pointerdown",function(e){if(taps)magAt(e.clientX,e.clientY)});
+ov.addEventListener("pointermove",function(e){if(taps&&mag.style.display==="block")magAt(e.clientX,e.clientY)});
+ov.addEventListener("pointerup",function(e){if(!taps)return;mag.style.display="none";var p=toImg(e.clientX,e.clientY);taps.push([p[0],p[1]]);draw();
+  if(taps.length<8){ask();return}
+  var c=ReviewCore.calibrate(taps,W,H),tp=taps;taps=null;
+  if(!c||c.rms>8){pill($("sCal"),"not good, mark again","bad");say("The marks don't fit a pitch"+(c?" ("+c.rms.toFixed(1)+" px off)":"")+'. Tap the corners again, slowly.<br><br><button class="gold" onclick="say(\'\');$(\'bCal\').click()">Mark again</button>');return}
+  CAL={W:W,H:H,taps:tp,cam:c};clip.recrop();saveCal();draw();pill($("sCal"),"stumps marked · "+c.rms.toFixed(1)+" px","ok");
+  say('Stumps marked ('+c.rms.toFixed(1)+' px).<br>Lines OK? Now nobody touches the phone.<br><br><button class="gold" onclick="say(\'\')">OK</button>')});
+function draw(){var c=ov.getContext("2d"),r=window.devicePixelRatio||1;c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,ov.width,ov.height);if(!W)return;
+  var q=toImg(0,0),s=q[2];c.setTransform(r*s,0,0,r*s,q[3]*r,q[4]*r);
+  if(CAL)DrsClip.drawLines(c,CAL,3/s);
+  if(taps){c.fillStyle="#e8b83c";taps.forEach(function(t){c.beginPath();c.arc(t[0],t[1],5/s,0,7);c.fill()})}
+  var b=clip.box(W,H,CAL);if(CAL){c.strokeStyle="#ffffff88";c.lineWidth=1.5/s;c.strokeRect(b.x,b.y,b.w,b.h)}}
+
+// ---------- links ----------
+var net=new DrsNet(CH,{onCtl:onCtl,onStatus:function(u){pill($("sLink"),(u[0]||u[1])?"server ok":"server …",(u[0]||u[1])?"ok":"bad")}});
+var peers=new DrsCamPeers(net,function(){var n=peers.open();pill($("sOv"),n?"overlay linked"+(n>1?" x"+n:"")+(peers&&peers.via()?" · "+peers.via():""):"overlay: no",n?"ok":"bad");status()});
+setTimeout(function(){peers.hello()},2500);
+function onCtl(o){peers.onCtl(o);
+  if(o.type==="drs"&&(!o.end||String(o.end)===END)){if(o.act==="play")play(o);if(o.act==="stop")peers.send(DrsNet.pack({k:"stop"},new Uint8Array(0)))}
+  if(o.type==="who")status()}
+function status(){net.ctl({type:"camstat",end:END,fps:fps,cal:!!CAL,buf:clip.seconds(),ov:peers.open(),via:peers.via(),ball:clip.last?clip.last.label:"",clip:clip.last?clip.last.id:null})}
+setInterval(status,5000);
+
+// ---------- last ball: saved when a ball is entered in the scorer ----------
+var lastKey=null,first=true;
+new ZASLive(CH,function(s){if(!s||!s.ok)return;var k=[s.innings,s.legal,(s.thisOver||[]).length,s.runs,s.wkts].join("|");
+  if(first){first=false;lastKey=k;return}
+  if(k===lastKey)return;var was=lastKey.split("|"),isBall=(+s.legal>+was[1])||((s.thisOver||[]).length>+was[2])||s.runs>+was[3]||+s.wkts>+was[4];lastKey=k;
+  if(isBall){clip.keep(performance.now(),s.ov+" · "+(s.thisOver||[]).slice(-1)[0]);pill($("sBall"),"ball "+s.ov+" kept","ok");status()}});
+
+// ---------- replay ----------
+var busy=false;
+function play(o){
+  if(busy)return;
+  if(!clip.last){if(clip.seconds()<2){net.ctl({type:"drsinfo",end:END,text:"No ball in memory yet"});return}clip.keep(performance.now(),"last seconds")}
+  busy=true;net.ctl({type:"drsinfo",end:END,text:"Preparing the replay…"});
+  clip.build(clip.last,o.shift||0,CAL).then(function(pk){
+    if(!peers.open())net.ctl({type:"drsinfo",end:END,text:"The overlay is not linked. Check the hotspot"});
+    var ids=peers.ids(),L=clip.last;
+    if(ids.length&&ids.every(function(x){return L.sent[x]===pk.id}))return peers.send(DrsNet.pack({k:"again",id:pk.id},new Uint8Array(0))).then(function(){net.ctl({type:"drsinfo",end:END,text:"Playing again"})});
+    var head={k:"begin",id:pk.id,n:pk.items.length,label:clip.last.label,lines:pk.lines,end:END};
+    var chain=peers.send(DrsNet.pack(head,new Uint8Array(0)));
+    pk.items.forEach(function(it){chain=chain.then(function(){return peers.send(DrsNet.pack({k:"f",id:pk.id,i:it.i,p:it.p,t:it.t},it.b))})});
+    return chain.then(function(){return peers.send(DrsNet.pack({k:"end",id:pk.id},new Uint8Array(0)))}).then(function(){ids.forEach(function(x){L.sent[x]=pk.id});net.ctl({type:"drsinfo",end:END,text:ids.length?"Replay sent ("+(pk.bytes/1e6).toFixed(1)+" MB)":"The overlay is not linked. Check the hotspot"})});
+  }).catch(function(e){net.ctl({type:"drsinfo",end:END,text:"Replay failed: "+(e&&e.message||e)})}).then(function(){busy=false})}
+$("bTest").onclick=function(){if(!clip.last&&clip.seconds()>=2)clip.keep(performance.now(),"test");play({shift:0})};
+gate();
+</script></body></html>
