@@ -15,35 +15,43 @@
       return a === "relay" || b === "relay" ? "relay" : a === "host" && (b === "host" || b === "prflx") ? "same wifi" : "mobile data";
     }).catch(function () { return ""; });
   }
+  // wait until the phone knows all its addresses (max 3 s), so offer and answer travel as ONE message each: nothing can arrive out of order
+  function gathered(pc) {
+    return new Promise(function (r) {
+      if (pc.iceGatheringState === "complete") return r();
+      var t = setTimeout(r, 3000);
+      pc.addEventListener("icegatheringstatechange", function () { if (pc.iceGatheringState === "complete") { clearTimeout(t); r(); } });
+    });
+  }
+  function desc(pc) { return { type: pc.localDescription.type, sdp: pc.localDescription.sdp }; }
+
   // ---------- umpire phone side ----------
   function CamPeers(net, onChange) {
-    this.net = net; this.me = "cam_" + id(); this.peers = {}; this.onChange = onChange || function () {};
+    this.net = net; this.me = "cam_" + id(); this.peers = {}; this.onChange = onChange || function () {}; var self = this;
+    setInterval(function () { if (!self.open()) self.hello(); }, 8000);
   }
   CamPeers.prototype.hello = function () { this.net.ctl({ type: "camhello", from: this.me }); };
   CamPeers.prototype.onCtl = function (o) {
-    var self = this;
     if (o.type === "hello" && o.role === "ov") {
-      var p = this.peers[o.pid];
-      if (p && p.state === "open" && !o.fresh) return;
-      if (p && p.state === "connecting" && Date.now() - p.t < 15000) return;
+      var p = this.peers[o.pid], age = p ? Date.now() - p.t : 0;
+      if (p && p.state === "connecting" && age < 15000) return;
+      if (p && p.state === "open" && (age < 12000 || (o.have || []).indexOf(this.me) >= 0)) return;   // overlay confirms it has us
       this.connect(o.pid);
-    } else if (o.to === this.me && this.peers[o.from]) {
+    } else if (o.type === "answer" && o.to === this.me) {
       var q = this.peers[o.from];
-      if (o.type === "answer") q.pc.setRemoteDescription(o.sdp).catch(function () {});
-      if (o.type === "ice" && o.c) q.pc.addIceCandidate(o.c).catch(function () {});
+      if (q && q.cid === o.cid && q.pc.signalingState === "have-local-offer") q.pc.setRemoteDescription(o.sdp).catch(function () {});
     }
   };
   CamPeers.prototype.connect = function (pid) {
     var self = this, old = this.peers[pid]; if (old) { try { old.pc.close(); } catch (e) {} }
     var pc = new RTCPeerConnection({ iceServers: ICE }), dc = pc.createDataChannel("drs", { ordered: true });
-    var p = this.peers[pid] = { pc: pc, dc: dc, state: "connecting", t: Date.now() };
+    var p = this.peers[pid] = { pc: pc, dc: dc, cid: id(), state: "connecting", t: Date.now() };
     dc.binaryType = "arraybuffer"; dc.bufferedAmountLowThreshold = 256 * 1024;
-    dc.onopen = function () { p.state = "open"; self.onChange(); setTimeout(function () { route(pc).then(function (r) { p.route = r; self.onChange(); }); }, 1200); };
+    dc.onopen = function () { p.state = "open"; p.t = Date.now(); self.onChange(); setTimeout(function () { route(pc).then(function (r) { p.route = r; self.onChange(); }); }, 1200); };
     dc.onclose = function () { p.state = "closed"; self.onChange(); };
     pc.onconnectionstatechange = function () { if (pc.connectionState === "failed" || pc.connectionState === "closed") { p.state = "closed"; self.onChange(); } };
-    pc.onicecandidate = function (e) { if (e.candidate) self.net.ctl({ type: "ice", to: pid, from: self.me, c: e.candidate.toJSON() }); };
-    pc.createOffer().then(function (of) { return pc.setLocalDescription(of); })
-      .then(function () { self.net.ctl({ type: "offer", to: pid, from: self.me, sdp: { type: pc.localDescription.type, sdp: pc.localDescription.sdp } }); })
+    pc.createOffer().then(function (of) { return pc.setLocalDescription(of); }).then(function () { return gathered(pc); })
+      .then(function () { self.net.ctl({ type: "offer", to: pid, from: self.me, cid: p.cid, sdp: desc(pc) }); })
       .catch(function () { p.state = "closed"; });
     this.onChange();
   };
@@ -73,39 +81,30 @@
     });
   }
 
-  // ---------- overlay side ----------
+  // ---------- overlay side: one link per umpire phone (one at each end) ----------
   function OvPeer(net, onMsg, onState) {
-    this.net = net; this.pid = "ov_" + id(); this.onMsg = onMsg; this.onState = onState || function () {};
-    this.pc = null; this.cam = null; this.state = "idle"; this.parts = {}; this.pend = [];
-    var self = this; this.fresh = true;
-    setInterval(function () { if (self.state !== "open") self.hello(); }, 5000);
-    setInterval(function () { if (self.state === "open") self.hello(); }, 30000);
+    this.net = net; this.pid = "ov_" + id(); this.onMsg = onMsg; this.onState = onState || function () {}; this.pcs = {}; this.parts = {};
+    var self = this, n = 0; setInterval(function () { n++; if (!self.have().length || n % 3 === 0) self.hello(); }, 6000);
   }
-  OvPeer.prototype.hello = function () { this.net.ctl({ type: "hello", role: "ov", pid: this.pid, fresh: this.fresh }); this.fresh = false; };
+  OvPeer.prototype.have = function () { var p = this.pcs; return Object.keys(p).filter(function (k) { return p[k].open; }); };
+  OvPeer.prototype.hello = function () { this.net.ctl({ type: "hello", role: "ov", pid: this.pid, have: this.have() }); };
   OvPeer.prototype.onCtl = function (o) {
     var self = this;
-    if (o.type === "camhello") { this.fresh = true; this.hello(); return; }
-    if (o.to !== this.pid) return;
-    if (o.type === "offer") {
-      if (this.pc) { try { this.pc.close(); } catch (e) {} }
-      var pc = this.pc = new RTCPeerConnection({ iceServers: ICE }); this.cam = o.from; this.state = "connecting"; this.onState(this.state);
-      pc.onicecandidate = function (e) { if (e.candidate) self.net.ctl({ type: "ice", to: self.cam, from: self.pid, c: e.candidate.toJSON() }); };
-      pc.onconnectionstatechange = function () { if (pc.connectionState === "failed") { self.state = "failed"; self.onState(self.state); } };
-      pc.ondatachannel = function (e) {
-        var dc = e.channel; dc.binaryType = "arraybuffer";
-        dc.onopen = function () { self.state = "open"; self.onState(self.state); };
-        dc.onclose = function () { self.state = "closed"; self.onState(self.state); };
-        dc.onmessage = function (ev) { self.part(new Uint8Array(ev.data)); };
-      };
-      pc.setRemoteDescription(o.sdp).then(function () {
-        self.pend.forEach(function (c) { pc.addIceCandidate(c).catch(function () {}); }); self.pend = [];
-        return pc.createAnswer();
-      }).then(function (a) { return pc.setLocalDescription(a); })
-        .then(function () { self.net.ctl({ type: "answer", to: self.cam, from: self.pid, sdp: { type: pc.localDescription.type, sdp: pc.localDescription.sdp } }); })
-        .catch(function () {});
-    } else if (o.type === "ice" && o.c) {
-      if (this.pc && this.pc.remoteDescription) this.pc.addIceCandidate(o.c).catch(function () {}); else this.pend.push(o.c);
-    }
+    if (o.type === "camhello") return this.hello();
+    if (o.type !== "offer" || o.to !== this.pid) return;
+    var old = this.pcs[o.from]; if (old) { try { old.pc.close(); } catch (e) {} }
+    var pc = new RTCPeerConnection({ iceServers: ICE }), e = this.pcs[o.from] = { pc: pc, open: false };
+    var say = function (s) { self.onState(self.have().length ? "open" : s); }; say("connecting");
+    pc.onconnectionstatechange = function () { if (self.pcs[o.from] === e && (pc.connectionState === "failed" || pc.connectionState === "closed")) { e.open = false; say("failed"); } };
+    pc.ondatachannel = function (ev) {
+      var dc = ev.channel; dc.binaryType = "arraybuffer"; var up = function () { e.open = true; say("open"); };
+      dc.onopen = up; if (dc.readyState === "open") up();
+      dc.onclose = function () { e.open = false; say("closed"); };
+      dc.onmessage = function (m) { self.part(new Uint8Array(m.data)); };
+    };
+    pc.setRemoteDescription(o.sdp).then(function () { return pc.createAnswer(); }).then(function (a) { return pc.setLocalDescription(a); }).then(function () { return gathered(pc); })
+      .then(function () { self.net.ctl({ type: "answer", to: o.from, from: self.pid, cid: o.cid, sdp: desc(pc) }); })
+      .catch(function (x) { say("failed"); });
   };
   OvPeer.prototype.part = function (m) {
     var v = new DataView(m.buffer, m.byteOffset, m.byteLength), mid = v.getUint32(0), i = v.getUint32(4), n = v.getUint32(8);
