@@ -3,7 +3,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>DRS umpire phone</title>
 <script src="mqtt.min.js"></script><script src="data.js"></script><script src="live.js"></script>
-<script src="drs-net.js"></script><script src="drs-rtc.js"></script><script src="drs-clip.js"></script><script src="review-core.js"></script>
+<script src="drs-net.js"></script><script src="drs-rtc.js"></script><script src="review-core.js"></script><script src="drs-track.js"></script><script src="drs-clip.js"></script>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
 html,body{margin:0;height:100%;background:#000;color:#fff;font-family:system-ui,-apple-system,Roboto,sans-serif;overflow:hidden}
@@ -110,15 +110,15 @@ var busy=false;
 function play(o){
   if(busy)return;
   if(!clip.last){if(clip.seconds()<2){net.ctl({type:"drsinfo",end:END,text:"No ball in memory yet"});return}clip.keep(performance.now(),"last seconds")}
-  busy=true;net.ctl({type:"drsinfo",end:END,text:"Preparing the replay…"});
-  clip.build(clip.last,o.shift||0,CAL).then(function(pk){
+  busy=true;net.ctl({type:"drsinfo",end:END,text:"Finding the ball…"});
+  clip.build(clip.last,o.shift||0,CAL,{hand:o.hand,orig:o.orig}).then(function(pk){
     if(!peers.open())net.ctl({type:"drsinfo",end:END,text:"The overlay is not linked. Check the hotspot"});
     var ids=peers.ids(),L=clip.last;
     if(ids.length&&ids.every(function(x){return L.sent[x]===pk.id}))return peers.send(DrsNet.pack({k:"again",id:pk.id},new Uint8Array(0))).then(function(){net.ctl({type:"drsinfo",end:END,text:"Playing again"})});
-    var head={k:"begin",id:pk.id,n:pk.items.length,label:clip.last.label,lines:pk.lines,end:END};
+    var head={k:"begin",id:pk.id,n:pk.items.length,label:clip.last.label,lines:pk.lines,trk:pk.trk,end:END};
     var chain=peers.send(DrsNet.pack(head,new Uint8Array(0)));
     pk.items.forEach(function(it){chain=chain.then(function(){return peers.send(DrsNet.pack({k:"f",id:pk.id,i:it.i,p:it.p,t:it.t},it.b))})});
-    return chain.then(function(){return peers.send(DrsNet.pack({k:"end",id:pk.id},new Uint8Array(0)))}).then(function(){ids.forEach(function(x){L.sent[x]=pk.id});net.ctl({type:"drsinfo",end:END,text:ids.length?"Replay sent ("+(pk.bytes/1e6).toFixed(1)+" MB)":"The overlay is not linked. Check the hotspot"})});
+    return chain.then(function(){return peers.send(DrsNet.pack({k:"end",id:pk.id},new Uint8Array(0)))}).then(function(){ids.forEach(function(x){L.sent[x]=pk.id});net.ctl({type:"drsinfo",end:END,text:ids.length?(pk.trk?"Ball tracked: "+pk.trk.v+". ":"No tracking ("+pk.why+"), replay only. ")+"Replay sent ("+(pk.bytes/1e6).toFixed(1)+" MB)":"The overlay is not linked. Check the hotspot"})});
   }).catch(function(e){net.ctl({type:"drsinfo",end:END,text:"Replay failed: "+(e&&e.message||e)})}).then(function(){busy=false})}
 $("bTest").onclick=function(){if(!clip.last&&clip.seconds()>=2)clip.keep(performance.now(),"test");play({shift:0})};
 gate();

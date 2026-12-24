@@ -47,31 +47,67 @@
     }
     var zw = Math.min(960, Math.round(b.w / 2) * 2), zh = Math.round(zw * 9 / 16);
     if (this.cz.width !== zw) { this.cz.width = zw; this.cz.height = zh; }
-    this.cz.getContext("2d").drawImage(v, b.x, b.y, b.w, b.h, 0, 0, zw, zh); this.shot(this.zoom, this.cz, t, 0.72);
+    this.cz.getContext("2d").drawImage(v, b.x, b.y, b.w, b.h, 0, 0, zw, zh); this.shot(this.zoom, this.cz, t, 0.8);
   };
-  // moment of release: the bowler's burst at the crease followed 0.3-0.9 s later by movement at the batter
-  Clip.find = function (mot, now) {
-    var a = mot.filter(function (m) { return m.t > now - 15000; }), best = 0, hit = null; if (a.length < 60) return null;
+  // likely moments of release, best first: the bowler's burst at the crease followed 0.3-0.9 s later by movement at the batter
+  Clip.moments = function (mot, now) {
+    var a = mot.filter(function (m) { return m.t > now - 15000; }), sc = [], out = []; if (a.length < 60) return out;
     var avg = function (t0, t1, k) { var s = 0, n = 0; for (var i = 0; i < a.length; i++) if (a[i].t >= t0 && a[i].t <= t1) { s += a[i][k]; n++; } return n > 2 ? s / n : 0; };
-    for (var i = 0; i < a.length; i += 2) { var t = a[i].t; if (t > now - 900) break; var c = avg(t - 200, t + 200, "b") * avg(t + 330, t + 930, "a"); if (c > best) { best = c; hit = t; } }
-    return hit;
+    for (var i = 0; i < a.length; i += 2) { var t = a[i].t; if (t > now - 900) break; sc.push({ t: t, c: avg(t - 200, t + 200, "b") * avg(t + 330, t + 930, "a") }); }
+    sc.sort(function (x, y) { return y.c - x.c; });
+    sc.some(function (q) { if (!out.some(function (z) { return Math.abs(z.t - q.t) < 1000; })) out.push(q); return out.length >= 6; });
+    return out;
   };
+  Clip.find = function (mot, now) { var m = Clip.moments(mot, now); return m.length ? m[0].t : null; };
   Clip.prototype.keep = function (now, label) {
-    var f = Clip.find(this.mot, now);
-    this.last = { id: "b" + Date.now().toString(36), label: label, found: f !== null, tD: f !== null ? f : now - 4500, wide: this.wide.slice(), zoom: this.zoom.slice(), pk: {}, sent: {} };
+    var m = Clip.moments(this.mot, now), f = m.length ? m[0].t : null;
+    this.last = { id: "b" + Date.now().toString(36), label: label, found: f !== null, tD: f !== null ? f : now - 4500, m: m.slice(0, 3), box: this.b, wide: this.wide.slice(), zoom: this.zoom.slice(), pk: {}, sent: {}, trk: {} };
     return this.last;
   };
-  Clip.prototype.build = function (last, shift, CAL) {
-    if (last.pk[shift]) return Promise.resolve(last.pk[shift]);
-    var tD = last.tD + shift * 1000, b = this.b || { x: 0, y: 0, w: 1, h: 1 };
-    var w = last.wide.filter(function (f) { return f.t >= tD - 1900 && f.t <= tD + 1900; }), z = last.zoom.filter(function (f) { return f.t >= tD - 800 && f.t <= tD + 1000; });
-    if (!w.length && !z.length) return Promise.reject(new Error("nothing recorded at that moment"));
-    w.sort(function (p, q) { return p.t - q.t; }); z.sort(function (p, q) { return p.t - q.t; });
-    var list = w.map(function (f) { return { p: "w", t: f.t - w[0].t, b: f.b }; }).concat(z.map(function (f) { return { p: "z", t: f.t - z[0].t, b: f.b }; }));
-    return Promise.all(list.map(function (f, i) { return f.b.arrayBuffer().then(function (a) { return { i: i, p: f.p, t: Math.round(f.t), b: new Uint8Array(a) }; }); })).then(function (items) {
-      var n = 0; items.forEach(function (x) { n += x.b.length; });
-      var pk = { id: last.id + "_" + shift, items: items, bytes: n, lines: CAL ? { w: Clip.lines(CAL, { x: 0, y: 0, w: CAL.W, h: CAL.H }), z: Clip.lines(CAL, b) } : null };
-      last.pk[shift] = pk; return pk;
+  // small JPEG -> grey picture for the ball finder
+  function grey(f, cv, cx) {
+    return new Promise(function (r) { var u = URL.createObjectURL(f.b), im = new Image(); im.onerror = function () { URL.revokeObjectURL(u); r(null); };
+      im.onload = function () { if (cv.width !== im.width) { cv.width = im.width; cv.height = im.height; } cx.drawImage(im, 0, 0); URL.revokeObjectURL(u);
+        var d = cx.getImageData(0, 0, cv.width, cv.height).data, g = new Uint8Array(cv.width * cv.height); for (var i = 0, j = 0; j < g.length; i += 4, j++) g[j] = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8; r({ t: f.t, g: g }); };
+      im.src = u; });
+  }
+  // find the ball: try the likely moments, best first, stop at the first complete flight
+  Clip.prototype.find = function (last, CAL, opts) {
+    var key = opts.hand + (opts.shift || 0); if (last.trk[key]) return Promise.resolve(last.trk[key]);
+    if (!CAL || !root.DrsTrack) return Promise.resolve({ ok: false, why: "stumps not marked" });
+    var cv = mk(2, 2), cx = cv.getContext("2d", { willReadFrequently: true }), z = last.zoom.slice().sort(function (p, q) { return p.t - q.t; }), res = { ok: false, why: "no clear delivery" };
+    var ms = opts.shift ? [{ t: last.tD + opts.shift * 1000 }] : last.m, i = 0;
+    function next() {
+      if (i >= ms.length) return last.trk[key] = res; var T = ms[i++].t, lt = -99, fr = z.filter(function (f) { if (f.t < T - 900 || f.t > T + 1200 || f.t - lt < 27) return false; lt = f.t; return true; });
+      return Promise.all(fr.map(function (f) { return grey(f, cv, cx); })).then(function (g) {
+        g = g.filter(Boolean); if (g.length < 12) return next(); var t0 = g[0].t; g.forEach(function (f) { f.t -= t0; });
+        var R; try { R = root.DrsTrack.track(g, cv.width, cv.height, last.box, CAL, opts); } catch (e) { R = { ok: false, why: "" + e.message }; }
+        if (R.ok) { R.t0 = t0; return last.trk[key] = R; } if (i === 1 || R.r) res = R; return next();
+      });
+    }
+    return Promise.resolve(next());
+  };
+  Clip.prototype.build = function (last, shift, CAL, o) {
+    o = o || {}; var self = this, key = shift + (o.hand || "R") + (o.orig || "");
+    if (last.pk[key]) return Promise.resolve(last.pk[key]);
+    return this.find(last, CAL, { hand: o.hand || "R", shift: shift }).then(function (R) {
+      var b = last.box, tR = R.ok ? R.t0 + R.marks[0].t * 1000 : last.tD + shift * 1000, tE = R.ok ? R.t0 + R.marks[R.marks.length - 1].t * 1000 + 180 : tR + 1000;
+      var w = last.wide.filter(function (f) { return f.t >= tR - 1700 && f.t <= tR + 1900; }), z = last.zoom.filter(function (f) { return f.t >= tR - (R.ok ? 450 : 800) && f.t <= tE; });
+      if (!w.length && !z.length) throw new Error("nothing recorded at that moment");
+      w.sort(function (p, q) { return p.t - q.t; }); z.sort(function (p, q) { return p.t - q.t; });
+      var list = w.map(function (f) { return { p: "w", t: f.t - w[0].t, b: f.b }; }).concat(z.map(function (f) { return { p: "z", t: f.t - z[0].t, b: f.b }; }));
+      var trk = null;
+      if (R.ok) {
+        var r = R.r, n = 0; while (n < r.path.length && r.path[n][3]) n++;
+        var T = (R.marks[R.marks.length - 1].t - R.marks[0].t) * 1000, off = tR - z[0].t;
+        trk = { v: r.verdict, p: r.pitching, i: r.impact, w: r.wickets, k: r.speedKmh, orig: o.orig || "", t0: Math.round(off), t1: Math.round(off + T), n: n,
+          tb: R.tb === null ? null : Math.round(off + (R.tb - R.marks[0].t) * 1000),
+          path: r.path.map(function (q) { var a = root.ReviewCore.project(CAL.cam, q[0], q[1], q[2]); return [+((a[0] - b.x) / b.w).toFixed(4), +((a[1] - b.y) / b.h).toFixed(4)]; }) };
+      }
+      return Promise.all(list.map(function (f, i) { return f.b.arrayBuffer().then(function (a) { return { i: i, p: f.p, t: Math.round(f.t), b: new Uint8Array(a) }; }); })).then(function (items) {
+        var n = 0; items.forEach(function (x) { n += x.b.length; });
+        return last.pk[key] = { id: last.id + "_" + key.replace(/[^a-z0-9-]/gi, ""), items: items, bytes: n, trk: trk, why: R.why || "", lines: CAL ? { w: Clip.lines(CAL, { x: 0, y: 0, w: CAL.W, h: CAL.H }), z: Clip.lines(CAL, b) } : null };
+      });
     });
   };
   // wicket-to-wicket strip and batter's stumps, as fractions of the given picture box
