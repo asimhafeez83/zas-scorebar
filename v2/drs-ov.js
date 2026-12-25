@@ -83,5 +83,5 @@
     if (o.type === "drs" && o.act === "play" && !el.classList.contains("on")) { bar.style.width = "0"; show("LOADING LAST BALL"); hideT = setTimeout(hide, 20000); }
     if (o.type === "drs" && o.act === "stop") hide(); peer.onCtl(o); }, onStatus: function () {} });
   peer = new DrsOvPeer(net, onMsg, function (s) { if (Q.has("rtc")) show("DIRECT LINK: " + s.toUpperCase()); });
-  setTimeout(function () { peer.hello(); }, 1500); if (Q.has("rtc")) show("WAITING FOR THE UMPIRE PHONE");
+  setTimeout(function () { peer.hello(); }, 1500); if (Q.has("rtc")) show("WAITING FOR THE PITCH CAMERA");
 })();

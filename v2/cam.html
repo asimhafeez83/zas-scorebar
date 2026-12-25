@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>DRS umpire phone</title>
+<title>DRS pitch camera</title>
 <script src="mqtt.min.js"></script><script src="data.js"></script><script src="live.js"></script>
 <script src="drs-net.js"></script><script src="drs-rtc.js"></script><script src="review-core.js"></script><script src="drs-track.js"></script><script src="drs-clip.js"></script>
 <style>
@@ -16,13 +16,20 @@ button,select{font:inherit;font-weight:700;color:#fff;background:#2c3240;border:
 .gold{background:#e8b83c;color:#000}
 #msg{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);max-width:88%;background:#000d;border-radius:16px;padding:16px;text-align:center;z-index:4;line-height:1.45}
 #mag{position:fixed;width:150px;height:150px;border-radius:50%;border:3px solid #e8b83c;overflow:hidden;z-index:5;display:none;pointer-events:none}
+#chk{position:fixed;inset:0;z-index:6;background:#0b0e14;display:none;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:8px;text-align:center}
+#chk .two{display:flex;gap:12px}#chk .one b{display:block;font-size:13px;margin-bottom:4px}
+#chk canvas{display:block;border-radius:12px;background:#000;touch-action:none}#chk .one.on canvas{outline:3px solid #e8b83c}
+#chk .bt{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}#cT{font-weight:800;font-size:17px}#cS{font-size:13px;color:#c9d0dc}
 input{font:inherit;padding:12px;border-radius:10px;border:0;width:100%;margin:8px 0}
 </style></head><body>
 <video id="v" playsinline muted autoplay></video><canvas id="ov"></canvas>
 <canvas id="mag" width="150" height="150"></canvas>
 <div id="top"><span class="p" id="sLink">server …</span><span class="p" id="sOv">overlay: no</span><span class="p" id="sFps">– fps</span><span class="p" id="sBuf">buffer 0 s</span><span class="p" id="sCal">stumps not marked</span><span class="p" id="sBall">no ball yet</span></div>
-<div id="bot" style="display:none"><select id="cams"></select><button id="bCal">Mark stumps</button><button id="bTest">Test replay</button></div>
+<div id="bot" style="display:none"><select id="cams"></select><button id="bFind" class="gold">Find stumps</button><button id="bCal">Mark by hand</button><button id="bTest">Test replay</button></div>
 <div id="msg"></div>
+<div id="chk"><div id="cT"></div><div id="cS"></div>
+<div class="two"><div class="one"><b>BOWLER'S END (near)</b><canvas id="c0"></canvas></div><div class="one"><b>BATTER'S END (far)</b><canvas id="c1"></canvas></div></div>
+<div class="bt"><button class="gold" id="cYes">Yes, correct</button><button id="cFix">Fix corners</button><button id="cAgain">Look again</button><button id="cHand">Mark by hand</button></div></div>
 <script>
 var Q=new URLSearchParams(location.search),CH=Q.get("ch")||ZAS.channel,END=Q.get("end")||"1";
 var $=function(i){return document.getElementById(i)},msg=$("msg");
@@ -33,24 +40,24 @@ function pill(e,t,c){e.textContent=t;e.className="p"+(c?" "+c:"")}
 function sha(x){return crypto.subtle.digest("SHA-256",new TextEncoder().encode("zasprm:"+x)).then(function(b){return Array.prototype.map.call(new Uint8Array(b),function(v){return ("0"+v.toString(16)).slice(-2)}).join("")})}
 function gate(){var ok=false;try{ok=localStorage.getItem("zas_pin_ok")===ZAS.pinHash}catch(e){}
   if(ok)return intro();
-  say('<b>DRS umpire phone</b><br>Scorer PIN<input id="pin" type="password" inputmode="numeric"><button class="gold" id="go">Unlock</button>');
+  say('<b>DRS pitch camera</b><br>Scorer PIN<input id="pin" type="password" inputmode="numeric"><button class="gold" id="go">Unlock</button>');
   $("go").onclick=function(){sha($("pin").value.trim()).then(function(x){if(x===ZAS.pinHash){try{localStorage.setItem("zas_pin_ok",x)}catch(e){}intro()}else alert("Wrong PIN")})}}
-function intro(){say('<b>DRS umpire phone · end '+END+'</b><br>Phone on a tripod behind the bowler\'s end, sideways, all 6 stumps in view.<br>Allow the camera, then mark the stumps.<br><br><button class="gold" id="st">Start camera</button>');$("st").onclick=start}
+function intro(){say('<b>DRS pitch camera · end '+END+'</b><br>Phone on a tripod behind the umpire, sideways, high enough to see all 6 stumps.<br>Allow the camera. The phone then looks for the stumps by itself and asks you to check.<br><br><button class="gold" id="st">Start camera</button>');$("st").onclick=start}
 
 // ---------- camera ----------
 var v=$("v"),ov=$("ov"),W=0,H=0,stream=null,wl=null;
-function start(){say("Opening the camera…");openCam(null).then(function(){say("");$("bot").style.display="flex";listCams();lock();loop();restoreCal()}).catch(function(e){say("Camera did not open: "+(e&&e.message||e)+'<br><br><button class="gold" onclick="location.reload()">Try again</button>')})}
+function start(){say("Opening the camera…");openCam(null).then(function(){say("");$("bot").style.display="flex";listCams();lock();loop();if(!restoreCal())findStumps()}).catch(function(e){say("Camera did not open: "+(e&&e.message||e)+'<br><br><button class="gold" onclick="location.reload()">Try again</button>')})}
 function openCam(id){if(stream)stream.getTracks().forEach(function(t){t.stop()});
   var c={width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:60}};if(id)c.deviceId={exact:id};else c.facingMode={ideal:"environment"};
   return navigator.mediaDevices.getUserMedia({video:c,audio:false}).then(function(s){stream=s;v.srcObject=s;return v.play()}).then(function(){return new Promise(function(r){(function w(){if(v.videoWidth){W=v.videoWidth;H=v.videoHeight;size();r()}else setTimeout(w,50)})()})})}
 function listCams(){navigator.mediaDevices.enumerateDevices().then(function(d){var c=d.filter(function(x){return x.kind==="videoinput"&&!/front/i.test(x.label)});
   $("cams").innerHTML=c.map(function(x,i){return '<option value="'+x.deviceId+'">'+(x.label||("Camera "+(i+1)))+'</option>'}).join("");
   var cur=stream.getVideoTracks()[0].getSettings().deviceId;if(cur)$("cams").value=cur;
-  $("cams").onchange=function(){clip.clear();CAL=null;saveCal();openCam(this.value).then(draw)}})}
+  $("cams").onchange=function(){clip.clear();CAL=null;saveCal();stopFind();openCam(this.value).then(function(){draw();findStumps()})}})}
 function lock(){if(navigator.wakeLock)navigator.wakeLock.request("screen").then(function(x){wl=x}).catch(function(){})}
 document.addEventListener("visibilitychange",function(){if(!document.hidden&&stream)lock()});
 function size(){var r=window.devicePixelRatio||1;ov.width=innerWidth*r;ov.height=innerHeight*r;draw()}
-addEventListener("resize",size);
+addEventListener("resize",function(){size();if(PROP){sizeChk();paint()}});
 
 // ---------- capture loop: real frame times, small JPEGs in memory ----------
 var clip=new DrsClip(),frames=0,fT=performance.now(),fps=0;
@@ -66,8 +73,8 @@ var CAL=null,taps=null;
 var NAMES=["BOWLER'S end: bottom LEFT of the stumps","BOWLER'S end: bottom RIGHT","BOWLER'S end: top RIGHT","BOWLER'S end: top LEFT","BATTER'S end: bottom LEFT of the stumps","BATTER'S end: bottom RIGHT","BATTER'S end: top RIGHT","BATTER'S end: top LEFT"];
 function key(){return "drs_cal_"+CH+"_"+END}
 function saveCal(){try{if(CAL)localStorage.setItem(key(),JSON.stringify(CAL));else localStorage.removeItem(key())}catch(e){}status()}
-function restoreCal(){try{var c=JSON.parse(localStorage.getItem(key()));if(c&&c.W===W&&c.H===H)CAL=c}catch(e){}draw();status();pill($("sCal"),CAL?"stumps marked":"mark the stumps",CAL?"ok":"bad")}
-$("bCal").onclick=function(){taps=[];say("");ask();draw()};
+function restoreCal(){try{var c=JSON.parse(localStorage.getItem(key()));if(c&&c.W===W&&c.H===H)CAL=c}catch(e){}draw();status();pill($("sCal"),CAL?"stumps marked":"stumps not marked",CAL?"ok":"bad");if(CAL)check(CAL.taps,"saved");return !!CAL}
+$("bCal").onclick=function(){stopFind();taps=[];say("");ask();draw()};
 function ask(){pill($("sCal"),(taps.length+1)+"/8 "+NAMES[taps.length],"bad")}
 function toImg(x,y){var s=Math.min(innerWidth/W,innerHeight/H),ox=(innerWidth-W*s)/2,oy=(innerHeight-H*s)/2;return [(x-ox)/s,(y-oy)/s,s,ox,oy]}
 var mag=$("mag");
@@ -78,10 +85,49 @@ ov.addEventListener("pointerdown",function(e){if(taps)magAt(e.clientX,e.clientY)
 ov.addEventListener("pointermove",function(e){if(taps&&mag.style.display==="block")magAt(e.clientX,e.clientY)});
 ov.addEventListener("pointerup",function(e){if(!taps)return;mag.style.display="none";var p=toImg(e.clientX,e.clientY);taps.push([p[0],p[1]]);draw();
   if(taps.length<8){ask();return}
-  var c=ReviewCore.calibrate(taps,W,H),tp=taps;taps=null;
-  if(!c||c.rms>8){pill($("sCal"),"not good, mark again","bad");say("The marks don't fit a pitch"+(c?" ("+c.rms.toFixed(1)+" px off)":"")+'. Tap the corners again, slowly.<br><br><button class="gold" onclick="say(\'\');$(\'bCal\').click()">Mark again</button>');return}
-  CAL={W:W,H:H,taps:tp,cam:c};clip.recrop();saveCal();draw();pill($("sCal"),"stumps marked · "+c.rms.toFixed(1)+" px","ok");
-  say('Stumps marked ('+c.rms.toFixed(1)+' px).<br>Lines OK? Now nobody touches the phone.<br><br><button class="gold" onclick="say(\'\')">OK</button>')});
+  var tp=taps;taps=null;draw();check(tp,"hand")});
+
+// ---------- the phone finds the stumps itself, then asks. Nothing is used until "Yes, correct" ----------
+var finder=null,fTimer=0,fId=0,fN=0,fCan=document.createElement("canvas");
+function stopFind(){fId++;clearTimeout(fTimer);if(finder){finder.terminate();finder=null}}
+$("bFind").onclick=function(){findStumps()};
+function findStumps(){stopFind();taps=null;draw();say("");fN=0;var me=fId,one=null;pill($("sCal"),"looking for the stumps…","");
+  try{finder=new Worker("drs-stumps.js")}catch(e){return noFind(null)}
+  finder.onerror=function(){if(me===fId)noFind(null)};
+  finder.onmessage=function(m){if(me!==fId)return;m=m.data;fN=m.n;one=m.one||one;
+    if(m.r&&fN>=8&&m.r.seen>=3&&m.r.sure>=.45&&m.r.rms<8*W/1280){stopFind();return check(m.r.taps,"auto")}
+    if(fN>=25){stopFind();return noFind(m.r?null:one,m.r)}
+    pill($("sCal"),"looking for the stumps… "+fN+"/25"+(m.r?" · found, checking":m.one?" · one end found":""),"");fTimer=setTimeout(grab,250)};
+  function grab(){if(me!==fId||!v.videoWidth)return;fCan.width=W;fCan.height=H;var c=fCan.getContext("2d",{willReadFrequently:true});c.drawImage(v,0,0,W,H);var d=c.getImageData(0,0,W,H).data;finder.postMessage({W:W,H:H,d:d.buffer},[d.buffer])}
+  grab()}
+function noFind(one,r){pill($("sCal"),"stumps not found","bad");
+  if(r)return check(r.taps,"weak");
+  say("<b>"+(one?"I found only one set of stumps.":"I could not find the stumps.")+"</b><br>Do this before play starts. Both ends must be clear: umpire and players step aside, all 6 stumps in the picture. If the far stumps look very small, choose the 2x camera from the list, or move closer.<br><br><button class=\"gold\" onclick=\"findStumps()\">Look again</button> <button onclick=\"$('bCal').click()\">Mark by hand</button>")}
+
+// ---------- check screen: both ends zoomed in, live, with the box drawn on them ----------
+var PROP=null,fix=false,cTimer=0,cHold=null;
+function check(t,how){stopFind();say("");PROP=t.map(function(p){return [p[0],p[1]]});fix=false;$("chk").style.display="flex";
+  $("cT").textContent=how==="saved"?"Are the stumps still inside the boxes?":how==="weak"?"I am not sure. Are these the stumps?":"Are these the stumps?";
+  sizeChk();verdict();clearInterval(cTimer);cTimer=setInterval(paint,120);paint()}
+function sizeChk(){var h=Math.round(Math.max(120,Math.min(innerHeight-150,(innerWidth-50)/2,420))),r=window.devicePixelRatio||1;[0,1].forEach(function(i){var c=$("c"+i);c.style.width=c.style.height=h+"px";c.width=c.height=h*r});if(!cHold)frame()}
+var VIEW=[];
+function frame(){if(PROP)VIEW=[0,4].map(function(o){var q=PROP.slice(o,o+4),h=Math.max(12,Math.abs(q[0][1]-q[3][1])),s=h*1.55,x=(q[0][0]+q[2][0])/2,y=(q[0][1]+q[2][1])/2;return {x:x-s/2,y:y-s/2,s:s}})}
+function verdict(){var c=ReviewCore.calibrate(PROP,W,H),ok=c&&c.rms<=8*W/1280;$("cYes").disabled=!ok;$("cYes").style.opacity=ok?1:.4;
+  $("cS").textContent=fix?"Put a finger near a corner and slide. The corner moves with your finger.":ok?"Blue box: outer edges of the 3 stumps, ground to top.":"These boxes do not fit a cricket pitch. Fix the corners or mark again.";return c}
+function paint(){if(!PROP)return;[0,1].forEach(function(i){var c=$("c"+i),g=c.getContext("2d"),w=c.width,V=VIEW[i],k=w/V.s;g.setTransform(1,0,0,1,0,0);g.fillStyle="#000";g.fillRect(0,0,w,w);try{g.drawImage(v,V.x,V.y,V.s,V.s,0,0,w,w)}catch(e){}
+  var q=PROP.slice(i*4,i*4+4).map(function(p){return [(p[0]-V.x)*k,(p[1]-V.y)*k]});g.lineWidth=Math.max(2,w/200);g.strokeStyle="#00c8ff";g.beginPath();q.forEach(function(p,j){g[j?"lineTo":"moveTo"](p[0],p[1])});g.closePath();g.stroke();
+  if(fix)q.forEach(function(p,j){g.beginPath();g.arc(p[0],p[1],w/38,0,7);g.fillStyle=cHold&&cHold.i===i*4+j?"#fff":"#00c8ff88";g.fill();g.stroke()})})}
+[0,1].forEach(function(i){var c=$("c"+i);
+  function at(e){var b=c.getBoundingClientRect(),V=VIEW[i];return [V.x+(e.clientX-b.left)/b.width*V.s,V.y+(e.clientY-b.top)/b.height*V.s]}
+  c.addEventListener("pointerdown",function(e){if(!fix)return;var p=at(e),b=0,bd=1e9;for(var j=i*4;j<i*4+4;j++){var d=Math.hypot(PROP[j][0]-p[0],PROP[j][1]-p[1]);if(d<bd){bd=d;b=j}}cHold={i:b,p:p,o:PROP[b].slice()};try{c.setPointerCapture(e.pointerId)}catch(x){}paint()});
+  c.addEventListener("pointermove",function(e){if(!cHold)return;var p=at(e);PROP[cHold.i]=[cHold.o[0]+p[0]-cHold.p[0],cHold.o[1]+p[1]-cHold.p[1]];paint()});
+  function up(){if(cHold){cHold=null;verdict();paint()}}c.addEventListener("pointerup",up);c.addEventListener("pointercancel",up)});
+function closeChk(){clearInterval(cTimer);$("chk").style.display="none";PROP=null;cHold=null}
+$("cFix").onclick=function(){fix=!fix;this.textContent=fix?"Done fixing":"Fix corners";verdict();frame();paint()};
+$("cAgain").onclick=function(){closeChk();$("cFix").textContent="Fix corners";findStumps()};
+$("cHand").onclick=function(){closeChk();$("cFix").textContent="Fix corners";$("bCal").click()};
+$("cYes").onclick=function(){var c=ReviewCore.calibrate(PROP,W,H);if(!c)return;$("cFix").textContent="Fix corners";CAL={W:W,H:H,taps:PROP,cam:c};closeChk();clip.recrop();saveCal();draw();pill($("sCal"),"stumps marked","ok");
+  say('<b>Stumps saved.</b><br>Now nobody touches the phone. If it moves, press Find stumps again.<br><br><button class="gold" onclick="say(\'\')">OK</button>')};
 function draw(){var c=ov.getContext("2d"),r=window.devicePixelRatio||1;c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,ov.width,ov.height);if(!W)return;
   var q=toImg(0,0),s=q[2];c.setTransform(r*s,0,0,r*s,q[3]*r,q[4]*r);
   if(CAL)DrsClip.drawLines(c,CAL,3/s);
@@ -112,13 +158,13 @@ function play(o){
   if(!clip.last){if(clip.seconds()<2){net.ctl({type:"drsinfo",end:END,text:"No ball in memory yet"});return}clip.keep(performance.now(),"last seconds")}
   busy=true;net.ctl({type:"drsinfo",end:END,text:"Finding the ball…"});
   clip.build(clip.last,o.shift||0,CAL,{hand:o.hand,orig:o.orig}).then(function(pk){
-    if(!peers.open())net.ctl({type:"drsinfo",end:END,text:"The overlay is not linked. Check the hotspot"});
+    if(!peers.open())net.ctl({type:"drsinfo",end:END,text:"The overlay is not linked. Check its internet"});
     var ids=peers.ids(),L=clip.last;
     if(ids.length&&ids.every(function(x){return L.sent[x]===pk.id}))return peers.send(DrsNet.pack({k:"again",id:pk.id},new Uint8Array(0))).then(function(){net.ctl({type:"drsinfo",end:END,text:"Playing again"})});
     var head={k:"begin",id:pk.id,n:pk.items.length,label:clip.last.label,lines:pk.lines,trk:pk.trk,end:END};
     var chain=peers.send(DrsNet.pack(head,new Uint8Array(0)));
     pk.items.forEach(function(it){chain=chain.then(function(){return peers.send(DrsNet.pack({k:"f",id:pk.id,i:it.i,p:it.p,t:it.t},it.b))})});
-    return chain.then(function(){return peers.send(DrsNet.pack({k:"end",id:pk.id},new Uint8Array(0)))}).then(function(){ids.forEach(function(x){L.sent[x]=pk.id});net.ctl({type:"drsinfo",end:END,text:ids.length?(pk.trk?"Ball tracked: "+pk.trk.v+". ":"No tracking ("+pk.why+"), replay only. ")+"Replay sent ("+(pk.bytes/1e6).toFixed(1)+" MB)":"The overlay is not linked. Check the hotspot"})});
+    return chain.then(function(){return peers.send(DrsNet.pack({k:"end",id:pk.id},new Uint8Array(0)))}).then(function(){ids.forEach(function(x){L.sent[x]=pk.id});net.ctl({type:"drsinfo",end:END,text:ids.length?(pk.trk?"Ball tracked: "+pk.trk.v+". ":"No tracking ("+pk.why+"), replay only. ")+"Replay sent ("+(pk.bytes/1e6).toFixed(1)+" MB)":"The overlay is not linked. Check its internet"})});
   }).catch(function(e){net.ctl({type:"drsinfo",end:END,text:"Replay failed: "+(e&&e.message||e)})}).then(function(){busy=false})}
 $("bTest").onclick=function(){if(!clip.last&&clip.seconds()>=2)clip.keep(performance.now(),"test");play({shift:0})};
 gate();

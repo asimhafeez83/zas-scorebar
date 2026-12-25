@@ -10,7 +10,7 @@
   Ctl.prototype.stop = function () { this.info = "Stopped"; this.net.ctl({ type: "drs", act: "stop" }); this.draw(); };
   Ctl.prototype.draw = function () {
     var b = typeof this.box === "function" ? this.box() : this.box; if (!b) return; var L = this.list(), self = this, h = "";
-    if (!L.length) h = '<div class="muted">Umpire phone is not connected. Open the umpire phone page and start its camera.</div>';
+    if (!L.length) h = '<div class="muted">The pitch camera is not connected. Open the pitch camera page and start its camera.</div>';
     if (L.length) {
       var tg = function (k, v, t) { return '<button data-k="' + k + '" data-v="' + v + '"' + ((self[k] || (k === "hand" ? "R" : "")) === v ? ' style="outline:3px solid #e8b83c"' : "") + '>' + t + '</button>'; };
       h += '<div class="muted">Batter</div><div class="row">' + tg("hand", "R", "Right hand") + tg("hand", "L", "Left hand") + '</div><div class="muted">Umpire gave</div><div class="row">' + tg("orig", "OUT", "OUT") + tg("orig", "NOT OUT", "NOT OUT") + '</div>';
