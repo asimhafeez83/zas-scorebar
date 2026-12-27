@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pitch camera phone test</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#0d1016;color:#fff;font:16px/1.4 system-ui,-apple-system,Roboto,sans-serif;padding:14px}h1{font-size:20px;margin:0 0 6px}button{font:inherit;font-weight:800;border:0;border-radius:12px;padding:16px;width:100%;background:#e8b83c;color:#000}
+#r div{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid #2c3240;font-size:15px}#r b{text-align:right}.m{color:#9aa0aa;font-size:14px}canvas{width:100%;border-radius:10px;display:block;margin:4px 0 10px}video{position:fixed;right:0;bottom:0;width:2px;height:2px;opacity:.01}.big{font-size:18px;font-weight:800;margin:14px 0 6px;color:#e8b83c}</style></head>
+<body><h1>Pitch camera phone test</h1><div class="m" id="s">Use the same iPhone that was the pitch camera. Point the back camera at something with detail about 20 m away, then press Start. It takes about 30 seconds. Nothing is recorded or sent.</div>
+<p><button id="go">Start test</button></p><div class="big" id="d"></div><div id="r"></div><div id="p"></div><video id="v" playsinline muted autoplay></video>
+<script>
+var $=function(i){return document.getElementById(i)},v=$("v"),st=null;
+function row(a,b){var d=document.createElement("div"),x=document.createElement("span"),y=document.createElement("b");x.textContent=a;y.textContent=b;d.appendChild(x);d.appendChild(y);$("r").appendChild(d)}
+function wait(ms){return new Promise(function(r){setTimeout(r,ms)})}
+function stop(){if(st)st.getTracks().forEach(function(t){t.stop()});st=null;v.srcObject=null}
+async function open(w,h,f,id){stop();var c={width:{ideal:w},height:{ideal:h},frameRate:{ideal:f}};if(id)c.deviceId={exact:id};else c.facingMode={ideal:"environment"};st=await navigator.mediaDevices.getUserMedia({video:c,audio:false});v.srcObject=st;await v.play();for(var i=0;i<60&&!v.videoWidth;i++)await wait(50);await wait(900);return st.getVideoTracks()[0]}
+// real pictures a second, not the promised number
+async function fps(ms){var n=0,t0=performance.now(),on=true;if(!v.requestVideoFrameCallback)return null;(function k(){v.requestVideoFrameCallback(function(){if(!on)return;n++;k()})})();await wait(ms);on=false;return Math.round(n/((performance.now()-t0)/1000))}
+// how many cut-out pictures a second this phone can really keep
+async function cut(ms){var W=v.videoWidth,H=v.videoHeight,c=document.createElement("canvas"),n=0,busy=0,by=0,on=true;c.width=1280;c.height=720;var g=c.getContext("2d"),t0=performance.now();if(!v.requestVideoFrameCallback)return null;
+ (function k(){v.requestVideoFrameCallback(function(){if(!on)return;if(busy<4){busy++;g.drawImage(v,W/4,H/4,W/2,H/2,0,0,1280,720);c.toBlob(function(b){busy--;if(b&&on){n++;by+=b.size}},"image/jpeg",.8)}k()})})();await wait(ms);on=false;return Math.round(n/((performance.now()-t0)/1000))}
+function shot(name){var W=v.videoWidth,H=v.videoHeight,q=.25,c=document.createElement("canvas");c.width=960;c.height=540;c.getContext("2d").drawImage(v,W*(1-q)/2,H*(1-q)/2,W*q,H*q,0,0,960,540);var t=document.createElement("div");t.className="m";t.textContent=name;$("p").appendChild(t);$("p").appendChild(c)}
+$("go").onclick=async function(){this.disabled=true;this.textContent="Testing, keep the phone still…";$("r").innerHTML=$("p").innerHTML="";$("d").textContent="";var ok4=false,f4=0,c4=0;
+ try{
+  var u=(navigator.userAgent.match(/OS (\d+[_\d]*)/)||[])[1],ver=(navigator.userAgent.match(/(?:Version|CriOS)\/([\d.]+)/)||[])[1];row("iOS / browser",(u?u.replace(/_/g,"."):"?")+" / "+(/CriOS/.test(navigator.userAgent)?"Chrome ":"Safari ")+(ver||"?"));row("Screen",screen.width+"x"+screen.height+" @"+devicePixelRatio);
+  await open(1920,1080,60);var L=(await navigator.mediaDevices.enumerateDevices()).filter(function(x){return x.kind==="videoinput"&&!/front/i.test(x.label)});row("Back cameras",L.map(function(x){return x.label.replace(/ ?camera/i,"")||"?"}).join(", "));
+  row("Full HD, asked 60",v.videoWidth+"x"+v.videoHeight+" · "+(await fps(2500))+" fps");shot("Full HD, middle part zoomed in");
+  var t=await open(3840,2160,30);f4=await fps(2500);ok4=Math.max(v.videoWidth,v.videoHeight)>=3000;row("4K, asked 30",v.videoWidth+"x"+v.videoHeight+" · "+f4+" fps");shot("4K, the same part zoomed in");c4=await cut(4000);row("4K, cut-outs kept",c4+" a second");
+  var z=t.getCapabilities?t.getCapabilities().zoom:null;row("Zoom from the page",z?z.min+" to "+z.max:"no");
+  if(z&&z.max>=2){try{await t.applyConstraints({advanced:[{zoom:2}]});await wait(900);row("Zoom 2 set",String((t.getSettings().zoom||"?"))+" · "+v.videoWidth+"x"+v.videoHeight)}catch(e){row("Zoom 2 set","failed: "+e.name)}}
+  await open(3840,2160,60);row("4K, asked 60",v.videoWidth+"x"+v.videoHeight+" · "+(await fps(2500))+" fps");
+  for(var i=0;i<L.length;i++)if(/tele/i.test(L[i].label)){try{await open(1920,1080,60,L[i].deviceId);row(L[i].label,v.videoWidth+"x"+v.videoHeight+" · "+(await fps(2000))+" fps")}catch(e){row(L[i].label,"failed: "+e.name)}}
+  $("d").textContent=ok4&&c4>=24?"4K WORKS on this phone":ok4?"4K opens, but this phone is slow with it":"4K is NOT available here";
+ }catch(e){$("d").textContent="Test stopped: "+(e&&e.name||e);row("Error",String(e&&e.message||e))}
+ stop();this.disabled=false;this.textContent="Test again";$("s").textContent="Done. Send Claude a screenshot of this page."};
+</script></body></html>
