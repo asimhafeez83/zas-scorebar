@@ -45,14 +45,20 @@
         .filter(function (c) { return c.x > X0 && c.x < X1 && c.y > Y0 && c.y < Y1 && Math.abs(c.c) > 9; });
     });
     // 1. from the hand to the pitch: the ball drops smoothly in the picture and keeps its look
-    var list = [], maxV = 60 * hw;
+    var list = [], close = (cam.p[3] + RC.PITCH) / (cam.p[3] + 8), near4 = close > 1.5, maxV = 60 * hw * (near4 ? Math.min(3, close / 1.3) : 1);
+    // camera close behind the bowler: the ball rushes past and then slows down in the picture. Guess the next step from how the last steps shrank
+    function ease(ch, t) {
+      var n = ch.length; if (!near4 || n < 2) return null; var A = ch[n - 1], B = ch[n - 2], d1 = A.t - B.t, d = t - A.t, q = 0.9; if (d1 <= 0) return null;
+      if (n > 2) { var D = ch[n - 3], s0 = Math.hypot(B.x - D.x, B.y - D.y) / (B.t - D.t), s1 = Math.hypot(A.x - B.x, A.y - B.y) / d1; q = s0 > 0 ? Math.max(0.6, Math.min(1.08, s1 / s0)) : 0.9; }
+      var ux = (A.x - B.x) / d1, uy = (A.y - B.y) / d1; return { x: A.x + ux * d * q, y: A.y + uy * d * q, lim: Math.max(3, hw * 0.24, Math.hypot(ux, uy) * d * 0.16) };
+    }
     C.forEach(function (l) { l.forEach(function (c1) {
       for (var j1 = c1.i + 1; j1 < C.length && F[j1].t - F[c1.i].t < 150; j1++) C[j1].forEach(function (c2) {
         var dt = c2.t - c1.t, vx = (c2.x - c1.x) / dt, vy = (c2.y - c1.y) / dt; if (vy < hw * 1.5 || vy > maxV || Math.abs(vx) > vy * 3) return;
         var ch = [c1, c2], last = c2.t, sg = 0;
         for (var j = j1 + 1; j < C.length && F[j].t / 1000 - last < 0.16; j++) {
-          var n = ch.length, L = ch[n - 1], K = ch[Math.max(0, n - 4)], d = F[j].t / 1000 - L.t, ux = (L.x - K.x) / (L.t - K.t), uy = (L.y - K.y) / (L.t - K.t), pick = null, pc = 1e9;
-          C[j].forEach(function (c) { var e = Math.hypot(c.x - L.x - ux * d, c.y - L.y - uy * d - 9 * hw * d * d); if (c.y > L.y - 1 && e < Math.max(3, hw * 0.3) && e < pc) { pc = e; pick = c; } });
+          var n = ch.length, L = ch[n - 1], K = ch[Math.max(0, n - 4)], d = F[j].t / 1000 - L.t, ux = (L.x - K.x) / (L.t - K.t), uy = (L.y - K.y) / (L.t - K.t), pick = null, pc = 1e9, E = ease(ch, F[j].t / 1000);
+          C[j].forEach(function (c) { var e = Math.hypot(c.x - L.x - ux * d, c.y - L.y - uy * d - 9 * hw * d * d); var g = E ? Math.hypot(c.x - E.x, c.y - E.y) : 1e9; if (E && g < E.lim && c.y > L.y - 1) e = Math.min(e, g * Math.max(3, hw * 0.3) / E.lim * 0.6); if (c.y > L.y - 1 && e < Math.max(3, hw * 0.3) && e < pc) { pc = e; pick = c; } });
           if (pick) { ch.push(pick); last = pick.t; sg += pc; }
         }
         if (ch.length >= 4 && ch[ch.length - 1].t - c1.t > 0.18) list.push({ ch: ch, sc: Math.min(0.6, ch[ch.length - 1].t - c1.t) * 20 + ch.length * 0.25 - sg / ch.length / hw * 12 });
@@ -60,7 +66,7 @@
     }); });
     if (!list.length) return { ok: false, why: "ball not found", F: F.length, C: C };
     list.sort(function (a, z) { return z.sc - a.sc; }); list = distinct(list, 30);
-    var o = { hand: opts.hand || "R", shot: opts.shot !== false }, best = null, lim = Math.max(2.4, hw * 0.13);
+    var o = { hand: opts.hand || "R", shot: opts.shot !== false }; if (opts.fromRelease === false) o.fromRelease = false; var best = null, lim = Math.max(2.4, hw * 0.13);
     function distinct(l, n) { var out = []; l.some(function (a) { if (!out.some(function (z) { return a.ch.filter(function (c) { return z.ch.indexOf(c) >= 0; }).length > a.ch.length * 0.6; })) out.push(a); return out.length >= n; }); return out; }
     function rev(m, bi) { try { var r = RC.review(cam, m, bi, o); return isFinite(r.fitPx) ? r : null; } catch (e) { return null; } }
     list.forEach(function (it) {
@@ -130,9 +136,9 @@
     // follow on; where the ball touches the bat or pad edge and is no separate spot, look for its own look at the expected place
     function grow(ch, con, val) {
       for (var j = ch[1].i + 1, miss = 0; j < F.length && miss < 2; j++) {
-        var n = ch.length, A = ch[n - 1], B = ch[Math.max(0, n - 3)], t = F[j].t / 1000, d = t - A.t, X = A.x + (A.x - B.x) / (A.t - B.t) * d, Y = A.y + (A.y - B.y) / (A.t - B.t) * d + 5 * hw * d, pick = null, pc = Math.max(3, hw * 0.24);
+        var n = ch.length, A = ch[n - 1], B = ch[Math.max(0, n - 3)], t = F[j].t / 1000, d = t - A.t, X = A.x + (A.x - B.x) / (A.t - B.t) * d, Y = A.y + (A.y - B.y) / (A.t - B.t) * d + 5 * hw * d, pick = null, pc = Math.max(3, hw * 0.24), E = ease(ch, t);
         if (Y < Y0) break;
-        C[j].forEach(function (c) { var e = Math.hypot(c.x - X, c.y - Y); if (c.c * con > 0 && c.y < A.y && e < pc) { pc = e; pick = c; } });
+        C[j].forEach(function (c) { var e = Math.hypot(c.x - X, c.y - Y); if (E) e = Math.min(e, Math.hypot(c.x - E.x, c.y - E.y)); if (c.c * con > 0 && c.y < A.y && e < pc) { pc = e; pick = c; } });
         if (!pick) {
           pick = seek(j, X, Y, hw * 0.22, con, val, 0.62);
         }

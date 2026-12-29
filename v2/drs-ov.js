@@ -60,18 +60,22 @@
   }
   function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   function play(p) {
-    var my = ++run, w = p.f.filter(function (x) { return x && x.im && x.p === "w"; }), z = p.f.filter(function (x) { return x && x.im && x.p === "z"; }), L = p.lines || {};
+    var my = ++run, w = p.f.filter(function (x) { return x && x.im && x.p === "w"; }), z = p.f.filter(function (x) { return x && x.im && x.p === "z"; }), L = p.lines || {}, K = p.trk;
+    if (p.one && z.length) {                                     // the same pictures serve normal speed and slow motion
+      w = z; var a = p.one[0], c = p.one[1]; z = w.filter(function (x) { return x.t >= a && x.t <= c; }).map(function (x) { return { t: x.t - a, im: x.im }; }); if (!z.length) z = w;
+      else if (K) { K = Object.assign({}, K); K.t0 -= a; K.t1 -= a; if (K.tb !== null) K.tb -= a; }
+    }
     if (!w.length && !z.length) return hide();
     var ok = function () { return my === run; };
     show("LAST BALL"); el.classList.add("play");
     dv.innerHTML = "";
-    phase(w, 1, null, my).then(function () { if (ok()) { dp.textContent = "SLOW MOTION"; return p.trk && z.length ? tracked(z, L.z, p.trk, my) : phase(z, 0.3, L.z, my).then(function () { return ok() ? wait(1800) : 0; }); } })
+    phase(w, 1, null, my).then(function () { if (ok()) { dp.textContent = "SLOW MOTION"; return K && z.length ? tracked(z, L.z, K, my) : phase(z, 0.3, L.z, my).then(function () { return ok() ? wait(1800) : 0; }); } })
       .then(function () { if (ok()) hide(); });
   }
   function onMsg(h, b) {
     if (h.k === "stop") return hide();
     if (h.k === "again") { if (packs[h.id]) play(packs[h.id]); return; }
-    if (h.k === "begin") { packs = {}; cur = packs[h.id] = { id: h.id, n: h.n, got: 0, f: [], lines: h.lines, trk: h.trk, jobs: [] }; run++; dv.innerHTML = ""; el.classList.remove("play"); bar.style.width = "0"; show("LOADING LAST BALL"); hideT = setTimeout(hide, 45000); return; }
+    if (h.k === "begin") { packs = {}; cur = packs[h.id] = { id: h.id, n: h.n, got: 0, f: [], lines: h.lines, trk: h.trk, one: h.one, jobs: [] }; run++; dv.innerHTML = ""; el.classList.remove("play"); bar.style.width = "0"; show("LOADING LAST BALL"); hideT = setTimeout(hide, 45000); return; }
     var p = packs[h.id]; if (!p) return;
     if (h.k === "f") p.jobs.push(bmp(b).then(function (im) { p.f[h.i] = { p: h.p, t: h.t, im: im }; p.got++; bar.style.width = (100 * p.got / p.n) + "%"; }));
     if (h.k === "end") Promise.all(p.jobs).then(function () { if (packs[h.id] === p) play(p); });
